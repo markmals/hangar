@@ -1,0 +1,74 @@
+# Merging Knope's release pull request is the explicit release authorization the process
+# requires. This workflow runs the gate on the merged commit; only when it passes does
+# `mise run release` build the .deb and the archives and `knope release` tag `v<version>` and
+# publish the GitHub release with the changelog entry and those packages. Installing the release
+# on a host is a separate, explicitly authorized step (`mise run deploy`).
+#
+# Credentials: `knope release` uses the workflow's built-in GITHUB_TOKEN, with `contents: write`
+# on the release job only. Every job runs on GitHub's runners, never on a host hangar serves, and
+# restores no cache.
+
+name: Release
+
+on:
+    pull_request:
+        types: [closed]
+        branches: [main]
+
+permissions:
+    contents: read
+
+concurrency:
+    group: release
+    cancel-in-progress: false
+
+jobs:
+    # Only the merge of Knope's own release branch, from this repository, releases.
+    authorize:
+        name: Authorize the release
+        if: >-
+            github.head_ref == 'release'
+            && github.event.pull_request.merged == true
+            && github.event.pull_request.head.repo.full_name == github.repository
+        runs-on: ubuntu-latest
+        permissions: {}
+        steps:
+            - run: echo "Knope's release pull request from this repository was merged."
+
+    # The same gate CI runs, on the merged commit, before anything is built, tagged or published.
+    check:
+        name: Check
+        needs: authorize
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  # The merged commit, not the pull request's head.
+                  ref: ${{ github.event.pull_request.merge_commit_sha }}
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: jdx/mise-action@v5
+              with:
+                  cache: false
+            - run: mise run check
+
+    release:
+        name: Publish the GitHub release
+        needs: check
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  ref: ${{ github.event.pull_request.merge_commit_sha }}
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: jdx/mise-action@v5
+              with:
+                  cache: false
+            - run: mise run release
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

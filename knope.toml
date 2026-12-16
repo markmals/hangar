@@ -1,0 +1,71 @@
+# Knope owns hangar's version, changelog and releases. Change files in `.changeset/` are the only
+# source of version bumps: Scoped Commits subjects are not Conventional Commits.
+#
+# hangar's release number lives in internal/buildinfo/version.go and its changelog in
+# CHANGELOG.md. A release publishes the .deb and the command's archives on GitHub; installing a
+# release on a host is a separate, explicit step (`mise run deploy`).
+
+[package]
+versioned_files = [
+    # A regex: Knope rewrites only the version inside the quotes, and the file stays gofmt-clean.
+    { path = "internal/buildinfo/version.go", regex = 'var Version = "(?<version>[^"]+)"' },
+]
+changelog = "CHANGELOG.md"
+# `mise run release` builds these (it depends on `package`, which leaves no older package beside
+# them) before `knope release` uploads them. A glob, because the file names carry the version:
+# hangar_<version>_amd64.deb and the hangar-<version>-linux-amd64 and -darwin-arm64 archives, which
+# `mise use -g github:markmals/hangar` installs from.
+assets = "build/hangar*"
+
+[changes]
+ignore_conventional_commits = true
+
+[release_notes]
+# `-` bullets, not Knope's default `*`, matching the rest of the repository's Markdown.
+change_templates = [
+    "### $summary\n\n$details",
+    "- $summary by @$pr_author_login in #$pr_number",
+    "- $summary",
+]
+
+[github]
+owner = "markmals"
+repo = "hangar"
+
+# `.github/workflows/prepare-release.yml` runs this on every push to `main`: it keeps one release
+# pull request open from the `release` branch, showing the next version and its changelog entry.
+[[workflows]]
+name = "prepare-release"
+
+[[workflows.steps]]
+type = "Command"
+command = "git switch -c release"
+
+[[workflows.steps]]
+type = "PrepareRelease"
+
+[[workflows.steps]]
+type = "Command"
+command = "git commit -m \"release: prepare $version\""
+
+[[workflows.steps]]
+type = "Command"
+command = "git push --force --set-upstream origin release"
+
+[[workflows.steps]]
+type = "CreatePullRequest"
+base = "main"
+
+[workflows.steps.title]
+template = "release: prepare $version"
+
+[workflows.steps.body]
+template = "Merging this pull request releases hangar $version: it runs the gate on the merged commit, then tags `v$version` and publishes the GitHub release with these notes, the .deb and the linux-amd64 and darwin-arm64 archives. Installing the release on a host stays a separate step.\n\n$changelog"
+
+# `.github/workflows/release.yml` runs this (through `mise run release`) when the release pull
+# request merges, after the gate has passed on the merged commit.
+[[workflows]]
+name = "release"
+
+[[workflows.steps]]
+type = "Release"
