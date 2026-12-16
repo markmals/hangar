@@ -15,7 +15,7 @@
         },
         "HostItems": {
             "type": "object",
-            "description": "The result of a read that asks several hosts. Each item carries the host it came from. A host that did not answer is listed in `unreachable` with its error, and `partial` is true; the command still exits 0. --limit applies to each host, and nextCursor resumes every host that had more.",
+            "description": "The result of a read that asks several hosts. Each item carries the host it came from. A host that did not answer is listed in `unreachable` with its error, and `partial` is true; the command still exits 0. --limit applies to each host, and nextCursor resumes every host that had more. A host in `unreachable` is not part of nextCursor: read it again with --host once it answers.",
             "required": ["items", "partial", "unreachable"],
             "properties": {
                 "items": { "type": "array" },
