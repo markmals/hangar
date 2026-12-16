@@ -1,0 +1,841 @@
+openapi: 3.0.3
+info:
+    title: hangar service API
+    version: "1"
+    description: |
+        The API every `hangar` command other than discovery, `hosts` and `service run` calls. A host's
+        service serves it on its Unix socket (`/run/hangar/hangar.sock` on Linux) and through its SSH
+        server, whose `api` command carries one HTTP/1.1 connection per session. The document is the
+        contract between a machine's command and a host's service, which upgrade separately: a change
+        that could break an older client fails `mise run api:compat`.
+
+        `GET /info` is unversioned so that a client of any version can learn the service's
+        `apiVersion` and refuse to talk past a mismatch. Every other path is under `/v1`.
+
+        Every failure is an `ErrorEnvelope` with the HTTP status of its code: INVALID_ARGUMENT 400,
+        NOT_FOUND 404, CONFLICT 409, PRECONDITION_FAILED 412, INTERNAL 500, UNAVAILABLE 503,
+        TIMEOUT 504.
+
+        Every operation that changes anything takes `dryRun`. A dry run resolves the target and
+        validates every precondition, including GitHub's current state, and changes nothing
+        anywhere; its receipt has `dryRun: true`, the outcome the change would have, and the
+        `changes` it would make.
+servers:
+    - url: http://hangar
+paths:
+    /info:
+        get:
+            operationId: getInfo
+            summary: The service's version, API version, pool and SSH identity.
+            responses:
+                "200":
+                    description: The service answers.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ServiceInfo"
+                default:
+                    $ref: "#/components/responses/Failure"
+    /v1/repos:
+        get:
+            operationId: listRepos
+            summary: Every repository the GitHub App can see, with enrollment and workflow usage.
+            parameters:
+                - name: enrolled
+                  in: query
+                  description: Only repositories that are enabled or draining.
+                  schema:
+                      type: boolean
+                      default: false
+                - $ref: "#/components/parameters/Limit"
+                - $ref: "#/components/parameters/Cursor"
+            responses:
+                "200":
+                    description: One page of repositories, sorted by full name.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/RepositoryPage"
+                default:
+                    $ref: "#/components/responses/Failure"
+    /v1/repos/{owner}/{repo}:
+        get:
+            operationId: getRepo
+            summary: One repository, with its scale set, job counts and enrollment state.
+            parameters:
+                - $ref: "#/components/parameters/Owner"
+                - $ref: "#/components/parameters/Repo"
+            responses:
+                "200":
+                    description: The repository.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Repository"
+                default:
+                    $ref: "#/components/responses/Failure"
+    /v1/repos/{owner}/{repo}/enable:
+        post:
+            operationId: enableRepo
+            summary: Enroll a private repository in the pool.
+            description: |
+                Creates the pool's scale set on the repository (or adopts one with the pool's label
+                that hangar has no record of), opens its message session, and sets the pool's
+                variable to the pool's label. A public, archived or invisible repository is refused
+                and nothing changes. A variable already set to another value is a CONFLICT. Repeating
+                the call on an enabled repository reports `already-enabled` and changes nothing.
+            parameters:
+                - $ref: "#/components/parameters/Owner"
+                - $ref: "#/components/parameters/Repo"
+                - $ref: "#/components/parameters/DryRun"
+            responses:
+                "200":
+                    description: The enrollment receipt.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/EnableReceipt"
+                default:
+                    $ref: "#/components/responses/Failure"
+    /v1/repos/{owner}/{repo}/disable:
+        post:
+            operationId: disableRepo
+            summary: Take a repository out of the pool.
+            description: |
+                Removes the pool's variable when it holds the pool's label, so new runs go back to
+                GitHub's runners, then deletes the scale set once nothing is assigned to it. The
+                outcome is `disabled` when the scale set is gone, or `draining` while assigned jobs
+                still run; read the repository back to follow a drain. Repeating the call reports the
+                current state and changes nothing.
+            parameters:
+                - $ref: "#/components/parameters/Owner"
+                - $ref: "#/components/parameters/Repo"
+                - $ref: "#/components/parameters/DryRun"
+            responses:
+                "200":
+                    description: The receipt.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/DisableReceipt"
+                default:
+                    $ref: "#/components/responses/Failure"
+    /v1/jobs:
+        get:
+            operationId: listJobs
+            summary: Running jobs first, then the most recent finished ones.
+            parameters:
+                - $ref: "#/components/parameters/Limit"
+                - $ref: "#/components/parameters/Cursor"
+            responses:
+                "200":
+                    description: One page of jobs.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/JobPage"
+                default:
+                    $ref: "#/components/responses/Failure"
+    /v1/service/status:
+        get:
+            operationId: getServiceStatus
+            summary: Sessions, slots in use, the runner image and recent errors.
+            responses:
+                "200":
+                    description: The service's status.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ServiceStatus"
+                default:
+                    $ref: "#/components/responses/Failure"
+    /v1/host/check:
+        get:
+            operationId: checkHost
+            summary: Read-only checks of the host the service runs on.
+            description: |
+                Checks the engine's access, the runner network, the firewall (proven by a probe
+                runner on the runner network), the GitHub App credential, the runner image and the
+                service. Each check passes, warns or fails; a failing or warning check names its
+                repair. The probe runner is removed when the check ends.
+            responses:
+                "200":
+                    description: The checks. `status` is the worst status among them.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/HostCheck"
+                default:
+                    $ref: "#/components/responses/Failure"
+    /v1/image:
+        get:
+            operationId: getImage
+            summary: The runner image new jobs use.
+            responses:
+                "200":
+                    description: The current image.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/Image"
+                default:
+                    $ref: "#/components/responses/Failure"
+    /v1/image/build:
+        post:
+            operationId: buildImage
+            summary: Build the runner image for the current actions/runner release.
+            description: |
+                Resolves the latest actions/runner release and builds the runner image for it unless
+                one already exists, then makes it current: new jobs use it, running jobs finish on
+                the image they started with. Outcome `built` or `already-current`.
+            parameters:
+                - $ref: "#/components/parameters/DryRun"
+            responses:
+                "200":
+                    description: The receipt.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/ImageBuildReceipt"
+                default:
+                    $ref: "#/components/responses/Failure"
+    /v1/keys:
+        get:
+            operationId: listKeys
+            summary: The SSH keys allowed to reach this service. Local socket only.
+            parameters:
+                - $ref: "#/components/parameters/Limit"
+                - $ref: "#/components/parameters/Cursor"
+            responses:
+                "200":
+                    description: One page of keys, sorted by name.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/KeyPage"
+                default:
+                    $ref: "#/components/responses/Failure"
+        post:
+            operationId: addKey
+            summary: Authorize an SSH key under a name. Local socket only.
+            description: |
+                Refused with PRECONDITION_FAILED over SSH, so a key can never authorize another.
+                Adding the same key under the same name again reports `already-added`; the same name
+                with a different key, or the same key under another name, is a CONFLICT.
+            parameters:
+                - $ref: "#/components/parameters/DryRun"
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/KeyAdd"
+            responses:
+                "200":
+                    description: The receipt.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/KeyReceipt"
+                default:
+                    $ref: "#/components/responses/Failure"
+    /v1/keys/{name}:
+        delete:
+            operationId: removeKey
+            summary: Remove an authorized SSH key. Local socket only.
+            parameters:
+                - name: name
+                  in: path
+                  required: true
+                  schema:
+                      $ref: "#/components/schemas/Name"
+                - $ref: "#/components/parameters/DryRun"
+            responses:
+                "200":
+                    description: The receipt.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/KeyReceipt"
+                default:
+                    $ref: "#/components/responses/Failure"
+components:
+    parameters:
+        Owner:
+            name: owner
+            in: path
+            required: true
+            schema:
+                type: string
+        Repo:
+            name: repo
+            in: path
+            required: true
+            schema:
+                type: string
+        DryRun:
+            name: dryRun
+            in: query
+            description: Validate and resolve everything, change nothing.
+            schema:
+                type: boolean
+                default: false
+        Limit:
+            name: limit
+            in: query
+            description: The most items to return.
+            schema:
+                type: integer
+                minimum: 1
+                maximum: 100
+                default: 20
+        Cursor:
+            name: cursor
+            in: query
+            description: The `nextCursor` of the previous page.
+            schema:
+                type: string
+    responses:
+        Failure:
+            description: The operation failed.
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/ErrorEnvelope"
+    schemas:
+        ErrorEnvelope:
+            type: object
+            required: [error]
+            properties:
+                error:
+                    $ref: "#/components/schemas/Error"
+        Error:
+            type: object
+            required: [code, message, retryable, details, suggestions]
+            properties:
+                code:
+                    type: string
+                    enum:
+                        - INVALID_ARGUMENT
+                        - NOT_FOUND
+                        - PRECONDITION_FAILED
+                        - CONFLICT
+                        - UNAVAILABLE
+                        - TIMEOUT
+                        - INTERNAL
+                message:
+                    type: string
+                retryable:
+                    type: boolean
+                details:
+                    type: object
+                    additionalProperties: true
+                    description: Machine-readable facts about the failure; keys depend on the code.
+                suggestions:
+                    type: array
+                    items:
+                        type: string
+                    description: Recovery steps, most often an exact command to run.
+        Name:
+            type: string
+            pattern: "^[a-z0-9][a-z0-9-]{0,62}$"
+            description: A lowercase name of letters, digits and hyphens.
+        Actor:
+            type: object
+            description: Who made a change. Over SSH, the name of the authorized key; through the local socket, the Unix user.
+            required: [type, name]
+            properties:
+                type:
+                    type: string
+                    enum: [ssh-key, unix-user]
+                name:
+                    type: string
+        Change:
+            type: object
+            description: One change a mutation made, or would make in a dry run.
+            required: [action, detail]
+            properties:
+                action:
+                    type: string
+                    enum:
+                        - create-scale-set
+                        - adopt-scale-set
+                        - open-session
+                        - set-variable
+                        - delete-variable
+                        - delete-scale-set
+                        - build-image
+                        - add-key
+                        - remove-key
+                detail:
+                    type: string
+        Limits:
+            type: object
+            required: [memoryBytes, cpus, processes, jobTimeoutSeconds]
+            properties:
+                memoryBytes:
+                    type: integer
+                    format: int64
+                cpus:
+                    type: number
+                    format: double
+                processes:
+                    type: integer
+                    format: int64
+                jobTimeoutSeconds:
+                    type: integer
+                    format: int64
+        Pool:
+            type: object
+            required: [label, variable, engine, slots, limits]
+            properties:
+                label:
+                    type: string
+                    description: The scale set name and `runs-on` label, for example `tangerine`.
+                variable:
+                    type: string
+                    description: The repository variable enrollment sets to the label, for example `LINUX_RUNNER`.
+                engine:
+                    type: string
+                    description: The runner engine, for example `docker`.
+                slots:
+                    type: integer
+                    description: The most jobs the pool runs at once, across every enrolled repository.
+                limits:
+                    $ref: "#/components/schemas/Limits"
+        SSHInfo:
+            type: object
+            required: [address, hostKeyType, hostKeyFingerprint]
+            properties:
+                address:
+                    type: string
+                    description: The address the SSH server listens on, for example `:2222`.
+                hostKeyType:
+                    type: string
+                hostKeyFingerprint:
+                    type: string
+                    description: The SHA256 fingerprint `hosts add --fingerprint` checks.
+        ServiceInfo:
+            type: object
+            required: [version, apiVersion, pool, ssh]
+            properties:
+                version:
+                    type: string
+                apiVersion:
+                    type: integer
+                    description: The API major version; a client refuses a service whose version differs from its own.
+                pool:
+                    $ref: "#/components/schemas/Pool"
+                ssh:
+                    $ref: "#/components/schemas/SSHInfo"
+        WorkflowFile:
+            type: object
+            required: [path, readsVariable, hardcodedLabels]
+            properties:
+                path:
+                    type: string
+                readsVariable:
+                    type: boolean
+                    description: The file reads the pool's variable (`vars.LINUX_RUNNER`).
+                hardcodedLabels:
+                    type: array
+                    items:
+                        type: string
+                    description: GitHub-hosted Linux labels the file names directly in `runs-on`.
+        WorkflowUsage:
+            type: object
+            required: [usage, files]
+            properties:
+                usage:
+                    type: string
+                    enum: [reads-variable, hardcoded, none]
+                    description: |
+                        `reads-variable` when any workflow reads the pool's variable; otherwise
+                        `hardcoded` when any names a GitHub-hosted Linux label directly; otherwise `none`.
+                files:
+                    type: array
+                    description: The workflow files that read the variable or name a hosted Linux label.
+                    items:
+                        $ref: "#/components/schemas/WorkflowFile"
+        JobCounts:
+            type: object
+            required: [assigned, running]
+            properties:
+                assigned:
+                    type: integer
+                running:
+                    type: integer
+        Repository:
+            type: object
+            required: [repository, owner, name, visibility, archived, enrollment, workflows]
+            properties:
+                repository:
+                    type: string
+                    description: owner/name
+                owner:
+                    type: string
+                name:
+                    type: string
+                visibility:
+                    type: string
+                    enum: [private, public, internal]
+                archived:
+                    type: boolean
+                enrollment:
+                    type: string
+                    enum: [enabled, draining, not-enrolled]
+                workflows:
+                    $ref: "#/components/schemas/WorkflowUsage"
+                scaleSetId:
+                    type: integer
+                    nullable: true
+                jobs:
+                    nullable: true
+                    allOf:
+                        - $ref: "#/components/schemas/JobCounts"
+        RepositoryPage:
+            type: object
+            required: [items, hasMore, nextCursor]
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Repository"
+                hasMore:
+                    type: boolean
+                nextCursor:
+                    type: string
+                    nullable: true
+        ScaleSetRef:
+            type: object
+            required: [name]
+            properties:
+                id:
+                    type: integer
+                    nullable: true
+                    description: Null in a dry run that would create the scale set.
+                name:
+                    type: string
+        VariableRef:
+            type: object
+            required: [name, value]
+            properties:
+                name:
+                    type: string
+                value:
+                    type: string
+                    nullable: true
+                    description: The variable's value after the change; null when it is unset.
+        EnableReceipt:
+            type: object
+            required: [target, dryRun, outcome, scaleSet, variable, changes, caveats, actor]
+            properties:
+                target:
+                    type: string
+                    description: owner/name
+                dryRun:
+                    type: boolean
+                outcome:
+                    type: string
+                    enum: [enabled, already-enabled]
+                scaleSet:
+                    $ref: "#/components/schemas/ScaleSetRef"
+                variable:
+                    $ref: "#/components/schemas/VariableRef"
+                changes:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Change"
+                caveats:
+                    type: array
+                    items:
+                        type: string
+                    description: Facts the caller should act on, such as no workflow reading the variable yet.
+                actor:
+                    $ref: "#/components/schemas/Actor"
+        DisableReceipt:
+            type: object
+            required: [target, dryRun, outcome, variable, changes, caveats, actor]
+            properties:
+                target:
+                    type: string
+                dryRun:
+                    type: boolean
+                outcome:
+                    type: string
+                    enum: [disabled, draining]
+                scaleSet:
+                    nullable: true
+                    allOf:
+                        - $ref: "#/components/schemas/ScaleSetRef"
+                variable:
+                    $ref: "#/components/schemas/VariableRef"
+                jobs:
+                    nullable: true
+                    allOf:
+                        - $ref: "#/components/schemas/JobCounts"
+                changes:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Change"
+                caveats:
+                    type: array
+                    items:
+                        type: string
+                actor:
+                    $ref: "#/components/schemas/Actor"
+        Job:
+            type: object
+            required: [id, repository, workflow, workflowRef, job, state, acquiredAt]
+            properties:
+                id:
+                    type: integer
+                    format: int64
+                repository:
+                    type: string
+                workflow:
+                    type: string
+                    description: The workflow's name, or its path when GitHub did not give the name.
+                workflowRef:
+                    type: string
+                job:
+                    type: string
+                runId:
+                    type: integer
+                    format: int64
+                    nullable: true
+                runner:
+                    type: string
+                    nullable: true
+                container:
+                    type: string
+                    nullable: true
+                    description: The engine's identifier for the runner, a container ID with the docker engine.
+                state:
+                    type: string
+                    enum: [acquired, running, finished]
+                result:
+                    type: string
+                    nullable: true
+                    description: GitHub's result for a finished job, for example `succeeded`, `failed` or `canceled`.
+                acquiredAt:
+                    type: string
+                    format: date-time
+                startedAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                finishedAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                durationSeconds:
+                    type: integer
+                    format: int64
+                    nullable: true
+                    description: Seconds from start to finish, or to now while running.
+        JobPage:
+            type: object
+            required: [items, hasMore, nextCursor]
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Job"
+                hasMore:
+                    type: boolean
+                nextCursor:
+                    type: string
+                    nullable: true
+        Session:
+            type: object
+            required: [repository, scaleSetId, state, enrollment, since]
+            properties:
+                repository:
+                    type: string
+                scaleSetId:
+                    type: integer
+                state:
+                    type: string
+                    enum: [connected, backing-off, conflict]
+                    description: "`conflict`: another process holds the scale set's session; hangar waits and never takes it over."
+                enrollment:
+                    type: string
+                    enum: [enabled, draining]
+                since:
+                    type: string
+                    format: date-time
+                lastError:
+                    type: string
+                    nullable: true
+        Slots:
+            type: object
+            required: [total, used]
+            properties:
+                total:
+                    type: integer
+                used:
+                    type: integer
+        Event:
+            type: object
+            required: [at, kind, message]
+            properties:
+                at:
+                    type: string
+                    format: date-time
+                kind:
+                    type: string
+                    enum: [error, privacy, image]
+                repository:
+                    type: string
+                    nullable: true
+                message:
+                    type: string
+        ServiceStatus:
+            type: object
+            required: [version, pool, slots, sessions, events]
+            properties:
+                version:
+                    type: string
+                pool:
+                    $ref: "#/components/schemas/Pool"
+                slots:
+                    $ref: "#/components/schemas/Slots"
+                sessions:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Session"
+                image:
+                    nullable: true
+                    allOf:
+                        - $ref: "#/components/schemas/Image"
+                events:
+                    type: array
+                    description: The most recent errors, privacy refusals and image builds, newest first.
+                    items:
+                        $ref: "#/components/schemas/Event"
+        Check:
+            type: object
+            required: [name, status, message]
+            properties:
+                name:
+                    type: string
+                    enum: [engine, network, firewall, credential, image, service]
+                status:
+                    type: string
+                    enum: [pass, warn, fail]
+                message:
+                    type: string
+                repair:
+                    type: string
+                    nullable: true
+                details:
+                    type: object
+                    additionalProperties: true
+        HostCheck:
+            type: object
+            required: [status, checks]
+            properties:
+                status:
+                    type: string
+                    enum: [pass, warn, fail]
+                checks:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Check"
+        Image:
+            type: object
+            required: [reference, id, runnerVersion, builtAt]
+            properties:
+                reference:
+                    type: string
+                    description: The image reference runners start from, for example `hangar-runner:2.330.0`.
+                id:
+                    type: string
+                runnerVersion:
+                    type: string
+                    description: The actions/runner version inside the image.
+                builtAt:
+                    type: string
+                    format: date-time
+        ImageBuildReceipt:
+            type: object
+            required: [dryRun, outcome, runnerVersion, changes, actor]
+            properties:
+                dryRun:
+                    type: boolean
+                outcome:
+                    type: string
+                    enum: [built, already-current]
+                runnerVersion:
+                    type: string
+                image:
+                    nullable: true
+                    description: The current image after the build; null in a dry run that would build.
+                    allOf:
+                        - $ref: "#/components/schemas/Image"
+                changes:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Change"
+                actor:
+                    $ref: "#/components/schemas/Actor"
+        Key:
+            type: object
+            required: [name, type, fingerprint, comment, addedAt, addedBy]
+            properties:
+                name:
+                    $ref: "#/components/schemas/Name"
+                type:
+                    type: string
+                    description: The key's algorithm, for example `ssh-ed25519`.
+                fingerprint:
+                    type: string
+                comment:
+                    type: string
+                addedAt:
+                    type: string
+                    format: date-time
+                addedBy:
+                    $ref: "#/components/schemas/Actor"
+        KeyPage:
+            type: object
+            required: [items, hasMore, nextCursor]
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Key"
+                hasMore:
+                    type: boolean
+                nextCursor:
+                    type: string
+                    nullable: true
+        KeyAdd:
+            type: object
+            required: [name, publicKey]
+            properties:
+                name:
+                    $ref: "#/components/schemas/Name"
+                publicKey:
+                    type: string
+                    description: One public key in authorized_keys format.
+        KeyReceipt:
+            type: object
+            required: [target, dryRun, outcome, key, changes, actor]
+            properties:
+                target:
+                    type: string
+                dryRun:
+                    type: boolean
+                outcome:
+                    type: string
+                    enum: [added, already-added, removed]
+                key:
+                    $ref: "#/components/schemas/Key"
+                changes:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/Change"
+                actor:
+                    $ref: "#/components/schemas/Actor"

@@ -16,7 +16,7 @@ exclude = List(".beads/**")
 
 /// The project's formatters and linters. `check`, `fix`, and `pre-commit` share this set, so a
 /// clean `hk check --all` in CI means a clean pre-commit locally. Ownership does not overlap:
-/// dprint formats Markdown, JSON, YAML, and TOML (dprint.json).
+/// dprint formats Markdown, JSON, YAML, and TOML (dprint.json); gofmt formats Go.
 local linters = new Mapping<String, Step> {
     ["trailing_whitespace"] = Builtins.trailing_whitespace
     ["newlines"] = Builtins.newlines
@@ -27,6 +27,21 @@ local linters = new Mapping<String, Step> {
     ["actionlint"] = Builtins.actionlint
 
     ["dprint"] = Builtins.dprint
+
+    // oapi-codegen writes `internal/api/api.gen.go` (`mise run generate`); it is not ours to
+    // format.
+    ["go_fmt"] = (Builtins.go_fmt) {
+        exclude = List("**/*.gen.go")
+    }
+
+    // `go vet` needs the generated API, so it runs through the mise task that generates it first
+    // rather than calling `go vet` directly. It vets every package at once, whichever files
+    // changed.
+    ["go-vet"] {
+        glob = List("**/*.go", "go.mod", "go.sum")
+        check = "mise run vet"
+        exclusive = true
+    }
 }
 
 /// Syncs this machine's Beads replica where work crosses machines: before a push, and after a
