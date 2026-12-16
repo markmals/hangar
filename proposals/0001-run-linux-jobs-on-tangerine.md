@@ -138,7 +138,7 @@ Enrollment rules:
 ### The service
 
 - **State.** `/var/lib/hangar/hangar.sqlite3` holds enrolled repositories, their scale set IDs and enrollment state, and job history. The service is its only writer.
-- **Configuration.** `/etc/hangar/config.toml` names the GitHub App and the one pool: label `tangerine`, variable `LINUX_RUNNER`, job slots, per-job memory, CPUs and process limits, the job time limit (6 hours, GitHub's hosted limit), the image, and the network. Defaults for the limits are an open question below.
+- **Configuration.** `/etc/hangar/config.toml` names the GitHub App and the one pool: label `tangerine`, variable `LINUX_RUNNER`, job slots, per-job memory, CPUs and process limits, the job time limit (6 hours, GitHub's hosted limit), the image, and the network. Tangerine's pool gets 2 job slots, each limited to 6 GiB of memory, 10 CPUs and 4,096 processes, which leaves about 2 GiB and 4 threads for Plex, Transmission and the rest; linking Rust is the memory-hungry step. Mark agreed these limits on 2026-12-16.
 - **Sessions.** One session per enrolled repository, reopened with backoff when it drops; a scale set's session conflict (another process holds it) is reported in `service status`, never fought over.
 - **Capacity.** Slots are shared across all sessions. Each poll reports the free slots as `maxCapacity`; hangar acquires at most as many jobs as it has free slots, reserving a slot at acquisition and releasing it when the runner exits.
 - **Privacy re-check.** Before starting a runner, hangar confirms the repository is still private, from an answer at most 60 seconds old. A repository found public is disabled at once, its assigned jobs get no runner, and the event is logged and shown in `service status`.
@@ -210,6 +210,7 @@ No existing users or data. For repositories, enrollment is opt-in and reversible
 - **macOS jobs and the Mac mini, persistent build caches, release jobs on owned machines, Linux arm64**: beyond the minimum in the vision.
 - **Finding hosts automatically** on the LAN or the tailnet: hosts are recorded by name, which is enough for two machines.
 - **A Homebrew formula**: needs a public repository; Mise installs the command meanwhile.
+- **Swift**: this proposal writes no Swift. The Swift engine package and its wire protocol arrive with the Mac mini proposal.
 
 ## Preview
 
@@ -253,4 +254,4 @@ No existing users or data. For repositories, enrollment is opt-in and reversible
 
 ## Open questions
 
-- [NEEDS CLARIFICATION: How much of tangerine may CI take? Proposed: 2 jobs at once, each limited to 6 GiB of memory, 10 CPUs and 4,096 processes, leaving about 2 GiB and 4 threads for Plex, Transmission and the rest. Linking Rust is the memory-hungry step.]
+None. Mark settled the last one, tangerine's job slots and limits, on 2026-12-16 (see The service).
