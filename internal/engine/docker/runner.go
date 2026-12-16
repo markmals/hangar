@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"maps"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -51,6 +52,13 @@ func validateSpec(spec engine.Spec) error {
 	return nil
 }
 
+// upstreamDNS are the DNS servers of every container the engine starts. On a
+// user-defined network Docker's embedded resolver forwards each container's
+// queries to its configured servers, so jobs still resolve names through
+// Docker's resolver while the firewall lets no runner reach a private address,
+// not even a LAN resolver.
+var upstreamDNS = []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("9.9.9.9")}
+
 // isolatedHostConfig is the host configuration of every container the engine
 // starts: the limits, the network, and nothing else of the host. Swap equal to
 // memory means the container cannot swap; no restart policy, so a stopped
@@ -58,6 +66,7 @@ func validateSpec(spec engine.Spec) error {
 func isolatedHostConfig(network string, limits engine.Limits) *container.HostConfig {
 	return &container.HostConfig{
 		NetworkMode:   container.NetworkMode(network),
+		DNS:           upstreamDNS,
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
 		Resources: container.Resources{
 			Memory:     limits.MemoryBytes,

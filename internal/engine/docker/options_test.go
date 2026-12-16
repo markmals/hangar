@@ -1,6 +1,8 @@
 package docker
 
 import (
+	"net/netip"
+	"slices"
 	"testing"
 
 	"github.com/markmals/hangar/internal/engine"
@@ -61,6 +63,17 @@ func TestRunnerContainerIsBoundByTheSpecLimitsWithoutSwap(t *testing.T) {
 	}
 }
 
+func TestRunnerContainerResolvesNamesThroughPublicDNSServers(t *testing.T) {
+	opts, err := runnerContainer(exampleSpec(), "tangerine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []netip.Addr{netip.MustParseAddr("1.1.1.1"), netip.MustParseAddr("9.9.9.9")}
+	if !slices.Equal(opts.HostConfig.DNS, want) {
+		t.Errorf("DNS = %v, want %v", opts.HostConfig.DNS, want)
+	}
+}
+
 func TestRunnerContainerCarriesThePoolLabelOverAnyLabelOfTheSpec(t *testing.T) {
 	spec := exampleSpec()
 	spec.Labels[engine.LabelPool] = "another-pool"
@@ -114,7 +127,16 @@ func TestRunnerContainerNeverGetsHostAccess(t *testing.T) {
 		if string(host.NetworkMode) != spec.Network {
 			t.Fatalf("network = %q, want %q", host.NetworkMode, spec.Network)
 		}
+		if len(host.DNS) == 0 || slices.ContainsFunc(host.DNS, firewalled) {
+			t.Fatalf("DNS = %v, want only servers the firewall lets runners reach", host.DNS)
+		}
 	})
+}
+
+// firewalled reports whether deploy/nftables/hangar.nft keeps runners from addr.
+func firewalled(addr netip.Addr) bool {
+	shared := netip.MustParsePrefix("100.64.0.0/10")
+	return addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLoopback() || shared.Contains(addr)
 }
 
 func TestRunnerContainerRefusesAnIncompleteSpec(t *testing.T) {

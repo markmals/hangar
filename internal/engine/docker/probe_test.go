@@ -67,10 +67,11 @@ func TestProbePlanReachesGitHubAndBlocksTheHostsAddresses(t *testing.T) {
 		t.Fatalf("reach = %+v, want https://api.github.com", plan.Reach)
 	}
 	want := map[string]string{
-		"gateway": "192.168.1.1:80",
-		"samba":   "192.168.1.10:445",
-		"ssh":     "192.168.1.10:2222",
-		"tailnet": "100.101.102.103:2222",
+		"gateway":     "192.168.1.1:80",
+		"gateway-dns": "192.168.1.1:53",
+		"samba":       "192.168.1.10:445",
+		"ssh":         "192.168.1.10:2222",
+		"tailnet":     "100.101.102.103:2222",
 	}
 	if len(plan.Block) != len(want) {
 		t.Fatalf("block = %+v, want %v", plan.Block, want)
@@ -84,8 +85,8 @@ func TestProbePlanReachesGitHubAndBlocksTheHostsAddresses(t *testing.T) {
 
 func TestProbePlanSaysWhatItCouldNotProbe(t *testing.T) {
 	plan, notProbed := probePlanFor(hostNetwork{Gateway: tangerine.Gateway, LAN: tangerine.LAN}, 2222)
-	if len(plan.Block) != 3 {
-		t.Errorf("block = %+v, want gateway, samba and ssh", plan.Block)
+	if len(plan.Block) != 4 {
+		t.Errorf("block = %+v, want gateway, gateway-dns, samba and ssh", plan.Block)
 	}
 	if len(notProbed) != 1 || !strings.Contains(notProbed[0], "tailnet") {
 		t.Fatalf("not probed = %q, want the tailnet named", notProbed)
@@ -133,6 +134,16 @@ func TestFirewallFailsWhenATargetRefusesTheConnection(t *testing.T) {
 	for _, target := range targets {
 		if target["name"] == "samba" && target["ok"] != false {
 			t.Errorf("samba = %v, want not ok", target)
+		}
+	}
+}
+
+func TestFirewallFailsWhenTheGatewaysDNSAnswers(t *testing.T) {
+	plan, _ := probePlanFor(tangerine, 2222)
+	for _, outcome := range []probeOutcome{reached, refused} {
+		check := firewallVerdict(plan, withOutcome(allBlocked(plan), "gateway-dns", outcome), nil)
+		if check.Status != engine.Fail || !strings.Contains(check.Message, "gateway-dns 192.168.1.1:53") {
+			t.Errorf("gateway DNS %s: check = %+v, want a failure naming the gateway's DNS port", outcome, check)
 		}
 	}
 }

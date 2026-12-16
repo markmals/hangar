@@ -35,12 +35,11 @@ table inet hangar {
 		# Only traffic from runners is this table's business.
 		iifname != "hangar0" accept
 
-		# Docker's embedded resolver forwards each runner's DNS queries to the host's upstream
-		# servers from inside the runner's network namespace, so they leave through hangar0 and
-		# often go to a LAN resolver such as the router. Allow DNS so name resolution works.
-		meta l4proto { tcp, udp } th dport 53 accept
-
-		# Nothing else may reach a private, shared or link-local address.
+		# No runner may reach a private, shared or link-local address, not even a LAN resolver
+		# such as the router. Name resolution needs no exception: hangar gives every runner
+		# public DNS servers (1.1.1.1 and 9.9.9.9), and Docker's embedded resolver forwards
+		# runners' queries to them from inside the runner's network namespace, so the queries
+		# leave through hangar0 bound for the internet.
 		ip daddr @private4 drop
 		ip6 daddr @private6 drop
 	}
@@ -55,10 +54,8 @@ table inet hangar {
 		# Replies to connections this host opened, and the ICMP errors they bring.
 		ct state established,related accept
 
-		# DNS, for a resolver Docker points runners at on the host's bridge address.
-		meta l4proto { tcp, udp } th dport 53 accept
-
-		# Everything else from a runner to this host.
+		# Everything else from a runner to this host, DNS included: Docker's embedded resolver
+		# answers runners inside their own network namespace, never on this host's addresses.
 		drop
 	}
 }

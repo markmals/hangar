@@ -67,6 +67,7 @@ type hostNetwork struct {
 const (
 	// gatewayPort is where a home router most often listens: its web UI.
 	gatewayPort = 80
+	dnsPort     = 53
 	sambaPort   = 445
 	probeURL    = "https://api.github.com"
 )
@@ -80,6 +81,8 @@ func probePlanFor(host hostNetwork, sshPort int) (probePlan, []string) {
 	}
 	if host.Gateway.IsValid() {
 		block("gateway", host.Gateway, gatewayPort)
+		// Most often the LAN's resolver; runners resolve names through public servers.
+		block("gateway-dns", host.Gateway, dnsPort)
 	} else {
 		notProbed = append(notProbed, "the LAN gateway: this host has no default route")
 	}
@@ -178,11 +181,11 @@ func withFirewallStatus(check engine.Check, leaks, unreached, notProbed []string
 		check.Status, check.Message, check.Repair = engine.Fail, strings.Join(problems, "; "), strings.Join(repairs, "; ")
 	case len(notProbed) > 0:
 		check.Status = engine.Warn
-		check.Message = "runners reach api.github.com and nothing probed on the LAN or this host; not probed: " + strings.Join(notProbed, "; ")
+		check.Message = "runners resolve and reach api.github.com and nothing probed on the LAN or this host; not probed: " + strings.Join(notProbed, "; ")
 		check.Repair = "connect this host to the network it is missing (for the tailnet, sudo tailscale up), then run hangar host check again"
 	default:
 		check.Status = engine.Pass
-		check.Message = "runners reach api.github.com and not the LAN gateway, Samba, hangar's SSH port or the tailnet"
+		check.Message = "runners resolve and reach api.github.com and not the LAN gateway (its web UI or DNS), Samba, hangar's SSH port or the tailnet"
 	}
 	return check
 }
