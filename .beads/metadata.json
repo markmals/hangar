@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "hangar",
+  "project_id": "203d0ce0-b828-40a0-a6a5-04a3e6c42937"
+}
