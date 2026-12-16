@@ -3,7 +3,7 @@ id: proposal.0001
 title: Run Linux Jobs on Tangerine
 authors: [markmals]
 status: draft
-pull-request:
+pull-request: https://github.com/markmals/hangar/pull/1
 issues: []
 supersedes: []
 ---
