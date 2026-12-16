@@ -20,7 +20,9 @@ const (
 // because it restarted while the job was unfinished.
 const ResultInterrupted = "interrupted"
 
-// Job is a job the service acquired.
+// Job is a job GitHub assigned to one of the pool's scale sets. Its JobID
+// identifies it; GitHub sends no request ID (RequestID 0) for a job it
+// assigns without offering it first.
 type Job struct {
 	ID          int64
 	Repository  string
@@ -55,8 +57,8 @@ func (j Job) Cursor() JobCursor {
 	return JobCursor{At: j.AcquiredAt, ID: j.ID}
 }
 
-// InsertJob records an acquired job and returns its ID. A repository's request
-// IDs are unique.
+// InsertJob records an assigned job and returns its ID. A repository's job IDs
+// are unique.
 func (s *Store) InsertJob(ctx context.Context, job Job) (int64, error) {
 	result, err := s.db.ExecContext(ctx, `
 		INSERT INTO jobs (repository, request_id, job_id, workflow, workflow_ref, name, run_id, state, acquired_at)
@@ -68,10 +70,10 @@ func (s *Store) InsertJob(ctx context.Context, job Job) (int64, error) {
 	return result.LastInsertId()
 }
 
-// Job returns the repository's job with the request ID.
-func (s *Store) Job(ctx context.Context, repository string, requestID int64) (Job, bool, error) {
-	row := s.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE repository = ? AND request_id = ?`,
-		repository, requestID)
+// Job returns the repository's job with the job ID.
+func (s *Store) Job(ctx context.Context, repository, jobID string) (Job, bool, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE repository = ? AND job_id = ?`,
+		repository, jobID)
 	job, err := scanJob(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Job{}, false, nil
@@ -81,21 +83,21 @@ func (s *Store) Job(ctx context.Context, repository string, requestID int64) (Jo
 
 // StartJob records that an acquired job started on a runner. A job that
 // already started or finished is left as it is.
-func (s *Store) StartJob(ctx context.Context, repository string, requestID int64, runner, container string, at time.Time) error {
+func (s *Store) StartJob(ctx context.Context, repository, jobID, runner, container string, at time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE jobs SET state = 'running', runner = ?, container = ?, started_at = ?
-		WHERE repository = ? AND request_id = ? AND state = 'acquired'`,
-		runner, container, toUnix(at), repository, requestID)
+		WHERE repository = ? AND job_id = ? AND state = 'acquired'`,
+		runner, container, toUnix(at), repository, jobID)
 	return err
 }
 
 // FinishJob records an unfinished job's result. A finished job keeps its
 // first result.
-func (s *Store) FinishJob(ctx context.Context, repository string, requestID int64, result string, at time.Time) error {
+func (s *Store) FinishJob(ctx context.Context, repository, jobID, result string, at time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
 		UPDATE jobs SET state = 'finished', result = ?, finished_at = ?
-		WHERE repository = ? AND request_id = ? AND state != 'finished'`,
-		result, toUnix(at), repository, requestID)
+		WHERE repository = ? AND job_id = ? AND state != 'finished'`,
+		result, toUnix(at), repository, jobID)
 	return err
 }
 

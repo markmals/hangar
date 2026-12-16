@@ -77,6 +77,10 @@ type REST interface {
 type ScaleSet struct {
 	ID   int
 	Name string
+	// Statistics are GitHub's current counts for the scale set, as of the
+	// call that returned it; nil when GitHub sent none. A session's
+	// statistics arrive only with messages, so these are the fresh ones.
+	Statistics *scaleset.RunnerScaleSetStatistic
 }
 
 // ScaleSets manages runner scale sets on repositories, named by full name.

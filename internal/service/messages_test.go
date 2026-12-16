@@ -12,6 +12,14 @@ import (
 	"github.com/markmals/hangar/internal/state"
 )
 
+// report has GitHub count the scale set's jobs, in its statistics and in a
+// message to the session.
+func (h *harness) report(repository string, assigned, running int) {
+	h.t.Helper()
+	h.gh.setStats(repository, assigned, running)
+	h.deliver(repository, statistics(assigned, running))
+}
+
 // settle delivers an empty message, so the session has finished the pass
 // that followed every message before it.
 func (h *harness) settle(repository string) {
@@ -155,6 +163,55 @@ func TestJobMessagesForARequestWithNoRecordCreateIt(t *testing.T) {
 	}
 }
 
+// GitHub sends request ID 0 in every message of a job it assigns without an
+// offer; only the job ID tells two such jobs apart.
+func TestJobsWithoutRequestIDsEachKeepTheirOwnHistory(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	h.enable("markmals/ref", orion)
+	h.deliver("markmals/ref", withoutRequestIDs(assignment("markmals/ref", 2, 1, 2)))
+	runners := h.waitLive("markmals/ref", 2)
+
+	h.clock.Advance(time.Minute)
+	h.deliver("markmals/ref", withoutRequestIDs(withStats(started("markmals/ref", 1, runners[0]), 2, 1)))
+	h.clock.Advance(time.Minute)
+	h.deliver("markmals/ref", withoutRequestIDs(withStats(started("markmals/ref", 2, runners[1]), 2, 2)))
+	h.clock.Advance(time.Minute)
+	h.deliver("markmals/ref", withoutRequestIDs(withStats(completed("markmals/ref", 2, runners[1], "failed"), 1, 1)))
+	h.clock.Advance(time.Minute)
+	h.deliver("markmals/ref", withoutRequestIDs(withStats(completed("markmals/ref", 1, runners[0], "succeeded"), 0, 0)))
+
+	if jobs := h.jobs(); len(jobs) != 2 {
+		t.Fatalf("jobs = %+v, want one per job", jobs)
+	}
+	want := map[int64]state.Job{
+		1: {Runner: runners[0], Result: "succeeded", StartedAt: t0.Add(time.Minute), FinishedAt: t0.Add(4 * time.Minute)},
+		2: {Runner: runners[1], Result: "failed", StartedAt: t0.Add(2 * time.Minute), FinishedAt: t0.Add(3 * time.Minute)},
+	}
+	for requestID, expected := range want {
+		job, found := h.job("markmals/ref", requestID)
+		if !found || job.State != state.JobFinished || job.Runner != expected.Runner || job.Result != expected.Result ||
+			!job.StartedAt.Equal(expected.StartedAt) || !job.FinishedAt.Equal(expected.FinishedAt) {
+			t.Fatalf("%s = %+v, %v; want runner %s, %s, started %v, finished %v", jobIDOf(requestID), job, found,
+				expected.Runner, expected.Result, expected.StartedAt, expected.FinishedAt)
+		}
+	}
+	h.slotsSettled()
+}
+
+func TestAnOfferWithoutARequestIDIsNotAcquired(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	h.enable("markmals/ref", orion)
+
+	h.deliver("markmals/ref", withoutRequestIDs(available("markmals/ref", 5)))
+	h.settle("markmals/ref")
+
+	if count := h.gh.count("AcquireJobs"); count != 0 {
+		t.Fatalf("AcquireJobs calls = %d for an offer with no request ID to acquire", count)
+	}
+}
+
 func TestRedeliveredMessagesAreNoOps(t *testing.T) {
 	h := newTestHarness(t)
 	h.start()
@@ -261,26 +318,56 @@ func TestIdleRunnersBeyondTheWaitingJobsAreRemoved(t *testing.T) {
 	h.deliver("markmals/ref", withStats(started("markmals/ref", 1, runners[0]), 3, 1))
 
 	h.clock.Advance(idleRunnerTimeout - time.Second)
-	h.deliver("markmals/ref", statistics(1, 1))
+	h.report("markmals/ref", 1, 1)
 	h.svc.sweepRunners(context.Background())
 	if removals := h.engine.removals(); len(removals) != 0 {
 		t.Fatalf("removals = %v of runners inside the idle limit", removals)
 	}
 
 	h.clock.Advance(time.Second)
-	h.deliver("markmals/ref", statistics(2, 1))
+	h.report("markmals/ref", 2, 1)
 	h.svc.sweepRunners(context.Background())
 	removals := h.engine.removals()
 	if len(removals) != 1 || removals[0] == runners[0] {
 		t.Fatalf("removals = %v, want one of the two idle runners with one job waiting", removals)
 	}
 
-	h.deliver("markmals/ref", statistics(1, 1))
+	h.report("markmals/ref", 1, 1)
 	h.svc.sweepRunners(context.Background())
 	if live := h.waitLive("markmals/ref", 1); live[0] != runners[0] {
 		t.Fatalf("live runners = %v, want only the busy %s", live, runners[0])
 	}
 	h.slotsSettled()
+}
+
+// Messages' statistics can stay stale: GitHub may send none after the last
+// job completes. The sweep reads the scale set's own.
+func TestAnIdleRunnerIsRemovedWhenFreshStatisticsShowNoJobWaiting(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	h.enable("markmals/ref", orion)
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
+	runner := h.waitLive("markmals/ref", 1)[0]
+	h.gh.setStats("markmals/ref", 0, 0)
+	asked := len(h.gh.callsOfRepository("Get", "markmals/ref"))
+
+	h.clock.Advance(idleRunnerTimeout - time.Second)
+	h.svc.sweepRunners(context.Background())
+	if len(h.gh.callsOfRepository("Get", "markmals/ref")) != asked || len(h.engine.removals()) != 0 {
+		t.Fatalf("with no runner past the idle limit the sweep asked GitHub or removed %v", h.engine.removals())
+	}
+
+	h.clock.Advance(time.Second)
+	h.svc.sweepRunners(context.Background())
+
+	if removals := h.engine.removals(); len(removals) != 1 || removals[0] != runner {
+		t.Fatalf("removals = %v, want the idle %s", removals, runner)
+	}
+	h.slotsSettled()
+	h.settle("markmals/ref")
+	if started := h.engine.startedNames(); len(started) != 1 {
+		t.Fatalf("runners started = %v; the stale statistics started a replacement", started)
+	}
 }
 
 func TestAWorkflowWithoutAKnownNameIsRecordedByItsPath(t *testing.T) {

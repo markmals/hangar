@@ -154,6 +154,42 @@ func TestADrainKeepsAPendingOfferAndFinishesOnlyAfterItsJob(t *testing.T) {
 	}
 }
 
+func TestADrainFinishesFromFreshStatisticsWithoutReopeningTheSession(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	h.enable("markmals/ref", orion)
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
+	runner := h.waitLive("markmals/ref", 1)[0]
+	h.deliver("markmals/ref", withStats(started("markmals/ref", 1, runner), 1, 1))
+	h.gh.setStats("markmals/ref", 1, 1)
+	if receipt := h.disable("markmals/ref", orion); receipt.Outcome != "draining" {
+		t.Fatalf("disable outcome = %s", receipt.Outcome)
+	}
+	opens := len(h.gh.callsOfRepository("OpenSession", "markmals/ref"))
+
+	// The job completes; GitHub's scale set still counts it assigned.
+	h.gh.setStats("markmals/ref", 1, 0)
+	h.deliver("markmals/ref", withStats(completed("markmals/ref", 1, runner, "succeeded"), 0, 0))
+	h.slotsSettled()
+	h.svc.checkDrains(context.Background())
+	if _, found := h.gh.scaleSet("markmals/ref"); !found {
+		t.Fatal("scale set deleted while GitHub's fresh statistics counted a job assigned")
+	}
+
+	h.gh.setStats("markmals/ref", 0, 0)
+	h.svc.checkDrains(context.Background())
+
+	if _, found := h.gh.scaleSet("markmals/ref"); found {
+		t.Fatal("scale set not deleted once GitHub's fresh statistics counted nothing assigned")
+	}
+	if _, found := h.record("markmals/ref"); found {
+		t.Fatal("repository still recorded after the drain")
+	}
+	if reopened := len(h.gh.callsOfRepository("OpenSession", "markmals/ref")); reopened != opens || h.gh.openSessions("markmals/ref") != 0 {
+		t.Fatalf("OpenSession calls = %d (want %d), %d sessions open", reopened, opens, h.gh.openSessions("markmals/ref"))
+	}
+}
+
 func TestDisableLeavesAVariableHangarDidNotSet(t *testing.T) {
 	h := newTestHarness(t)
 	h.start()
@@ -181,6 +217,33 @@ func TestDisableOfARepositoryTheAppCannotSeeAndHangarNeverEnrolledIsNotFound(t *
 
 	if failed.Details["repository"] != "markmals/ghost" {
 		t.Fatalf("details = %v", failed.Details)
+	}
+}
+
+func TestDisableDryRunPredictsTheDrainFromFreshStatistics(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	h.enable("markmals/trove", orion)
+	h.enable("markmals/ref", orion)
+	// trove's two jobs take both slots, so ref gets no runner.
+	h.deliver("markmals/trove", assignment("markmals/trove", 2, 1, 2))
+	h.waitLive("markmals/trove", 2)
+	// ref's last message counts a job that GitHub has since withdrawn;
+	// GitHub's scale set counts nothing assigned.
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 3))
+	h.slotsSettled()
+	h.gh.setStats("markmals/ref", 0, 0)
+
+	var receipt api.DisableReceipt
+	h.ok(http.MethodPost, "/v1/repos/markmals/ref/disable?dryRun=true", orion, nil, &receipt)
+	if receipt.Outcome != "disabled" || !sameActions(receipt.Changes, "delete-variable", "delete-scale-set") {
+		t.Fatalf("dry run predicted %s %+v; a real disable deletes the scale set at once", receipt.Outcome, receipt.Changes)
+	}
+
+	h.gh.setStats("markmals/ref", 1, 0)
+	h.ok(http.MethodPost, "/v1/repos/markmals/ref/disable?dryRun=true", orion, nil, &receipt)
+	if receipt.Outcome != "draining" {
+		t.Fatalf("dry run predicted %s while GitHub counts a job assigned", receipt.Outcome)
 	}
 }
 

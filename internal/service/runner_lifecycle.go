@@ -93,7 +93,8 @@ func (s *Service) runnerExited(exit engine.Exit) {
 
 // sweepRunners removes runners past the job time limit and, of the runners
 // GitHub gave no job within the idle limit, as many as their repository has
-// idle runners beyond the jobs waiting for one, oldest first.
+// idle runners beyond the jobs waiting for one, oldest first. It asks GitHub
+// only about repositories with a runner past the idle limit.
 func (s *Service) sweepRunners(ctx context.Context) {
 	now := s.now()
 	idle := map[string][]runner{}
@@ -107,23 +108,38 @@ func (s *Service) sweepRunners(ctx context.Context) {
 		}
 	}
 	for repository, candidates := range idle {
+		surplus, err := s.idleSurplus(ctx, repository)
+		if err != nil {
+			s.logger.Warn("could not read the scale set's statistics; its idle runners stay", "repository", repository, "error", err)
+			continue
+		}
 		slices.SortFunc(candidates, func(a, b runner) int { return a.startedAt.Compare(b.startedAt) })
-		for _, surplus := range candidates[:max(0, min(len(candidates), s.idleSurplus(repository)))] {
-			s.removeRunner(ctx, surplus.name, "it stayed idle with no job waiting")
+		for _, idler := range candidates[:max(0, min(len(candidates), surplus))] {
+			s.removeRunner(ctx, idler.name, "it stayed idle with no job waiting")
 		}
 	}
 }
 
 // idleSurplus is how many of the repository's idle runners exceed the jobs
-// its latest statistics show waiting for a runner (assigned less running);
-// none without statistics.
-func (s *Service) idleSurplus(repository string) int {
-	stats := s.sessions.stats(repository)
-	if stats == nil {
-		return 0
+// waiting for a runner (assigned less running) in its scale set's fresh
+// statistics: a session's statistics arrive only with messages and can stay
+// stale. The session takes the fresh ones too, so it starts no replacement
+// for a runner the sweep removes. Without statistics there is no surplus;
+// without a scale set, no job can come, so every idle runner is surplus.
+func (s *Service) idleSurplus(ctx context.Context, repository string) (int, error) {
+	set, err := s.scaleSets.Get(ctx, repository, s.config.Pool.Label)
+	if err != nil {
+		return 0, err
 	}
 	live, busy := s.runners.countFor(repository)
-	return (live - busy) - (stats.TotalAssignedJobs - stats.TotalRunningJobs)
+	switch {
+	case set == nil:
+		return live - busy, nil
+	case set.Statistics == nil:
+		return 0, nil
+	}
+	s.sessions.refresh(repository, set.Statistics)
+	return (live - busy) - (set.Statistics.TotalAssignedJobs - set.Statistics.TotalRunningJobs), nil
 }
 
 func (s *Service) removeLeftoverRunners(ctx context.Context) error {

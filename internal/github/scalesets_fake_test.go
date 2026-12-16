@@ -258,7 +258,9 @@ func (fa *fakeActions) registrationsFor(repository string) int {
 func (fa *fakeActions) addScaleSet(repository string, id int, name string) {
 	fa.mu.Lock()
 	defer fa.mu.Unlock()
-	fa.scaleSets[repository] = append(fa.scaleSets[repository], scaleset.RunnerScaleSet{ID: id, Name: name, RunnerGroupID: 1})
+	fa.scaleSets[repository] = append(fa.scaleSets[repository], scaleset.RunnerScaleSet{
+		ID: id, Name: name, RunnerGroupID: 1, Statistics: &fakeStatistics,
+	})
 }
 
 func (fa *fakeActions) client(t *testing.T) ScaleSets {

@@ -77,6 +77,14 @@ func (l *sessionLoop) setStats(stats *scaleset.RunnerScaleSetStatistic) {
 	l.stats, l.acquiredSinceStats = stats, 0
 }
 
+// refresh takes fresh statistics GitHub reported outside a message. It may
+// run beside the loop, so it leaves the loop's count of acquisitions alone.
+func (l *sessionLoop) refresh(stats *scaleset.RunnerScaleSetStatistic) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.stats = stats
+}
+
 // assignedJobs is the latest TotalAssignedJobs GitHub reported, 0 before any.
 func (l *sessionLoop) assignedJobs() int {
 	l.mu.Lock()
@@ -137,6 +145,16 @@ func (s *sessions) hasPendingOffers(repository string) bool {
 	loop := s.loops[repository]
 	s.mu.Unlock()
 	return loop != nil && loop.pending.size() > 0
+}
+
+// refresh gives the repository's session fresh statistics, if it has one.
+func (s *sessions) refresh(repository string, stats *scaleset.RunnerScaleSetStatistic) {
+	s.mu.Lock()
+	loop := s.loops[repository]
+	s.mu.Unlock()
+	if loop != nil {
+		loop.refresh(stats)
+	}
 }
 
 func (s *sessions) stats(repository string) *scaleset.RunnerScaleSetStatistic {

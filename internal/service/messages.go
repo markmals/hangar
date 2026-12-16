@@ -30,7 +30,7 @@ func (s *Service) handleMessage(ctx context.Context, loop *sessionLoop, session 
 		return err
 	}
 	for _, assigned := range message.JobAssignedMessages {
-		loop.pending.drop(assigned.RunnerRequestID)
+		loop.pending.drop(assigned.JobID)
 		if err := s.recordJob(ctx, loop.repository, assigned.JobMessageBase); err != nil {
 			return err
 		}
@@ -41,7 +41,7 @@ func (s *Service) handleMessage(ctx context.Context, loop *sessionLoop, session 
 		}
 	}
 	for _, completed := range message.JobCompletedMessages {
-		loop.pending.drop(completed.RunnerRequestID)
+		loop.pending.drop(completed.JobID)
 		if err := s.jobCompleted(ctx, loop.repository, completed); err != nil {
 			return err
 		}
@@ -118,16 +118,17 @@ func (s *Service) acquirePending(ctx context.Context, loop *sessionLoop, session
 }
 
 // unseenJobs drops offers of jobs already recorded: a redelivered message
-// must not acquire a job twice, nor one GitHub already assigned.
+// must not acquire a job twice, nor one GitHub already assigned. It drops
+// offers without a request ID too: AcquireJobs takes request IDs.
 func (s *Service) unseenJobs(ctx context.Context, repository string, offered []*scaleset.JobAvailable) ([]*scaleset.JobAvailable, error) {
-	seen := map[int64]bool{}
+	seen := map[string]bool{}
 	var fresh []*scaleset.JobAvailable
 	for _, job := range offered {
-		if seen[job.RunnerRequestID] {
+		if seen[job.JobID] || job.RunnerRequestID == 0 {
 			continue
 		}
-		seen[job.RunnerRequestID] = true
-		_, acquired, err := s.state.Job(ctx, repository, job.RunnerRequestID)
+		seen[job.JobID] = true
+		_, acquired, err := s.state.Job(ctx, repository, job.JobID)
 		if err != nil {
 			return nil, err
 		}
@@ -160,10 +161,11 @@ func grantedJobs(offered []*scaleset.JobAvailable, granted []int64) []*scaleset.
 	return jobs
 }
 
-// recordJob records a job assigned to the repository's scale set, once: an
-// assigned job may also have been offered, and GitHub redelivers messages.
+// recordJob records a job assigned to the repository's scale set, once, by
+// its job ID: an assigned job may also have been offered, GitHub redelivers
+// messages, and it sends request ID 0 for a job it assigns without an offer.
 func (s *Service) recordJob(ctx context.Context, repository string, job scaleset.JobMessageBase) error {
-	_, found, err := s.state.Job(ctx, repository, job.RunnerRequestID)
+	_, found, err := s.state.Job(ctx, repository, job.JobID)
 	if err != nil || found {
 		return err
 	}
@@ -208,14 +210,14 @@ func (s *Service) jobStarted(ctx context.Context, repository string, message *sc
 		return err
 	}
 	container := s.runners.markJobStarted(message.RunnerName)
-	return s.state.StartJob(ctx, repository, message.RunnerRequestID, message.RunnerName, container, s.now())
+	return s.state.StartJob(ctx, repository, message.JobID, message.RunnerName, container, s.now())
 }
 
 func (s *Service) jobCompleted(ctx context.Context, repository string, message *scaleset.JobCompleted) error {
 	if err := s.recordJob(ctx, repository, message.JobMessageBase); err != nil {
 		return err
 	}
-	if err := s.state.FinishJob(ctx, repository, message.RunnerRequestID, message.Result, s.now()); err != nil {
+	if err := s.state.FinishJob(ctx, repository, message.JobID, message.Result, s.now()); err != nil {
 		return err
 	}
 	if s.runners.has(message.RunnerName) {

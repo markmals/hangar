@@ -19,7 +19,7 @@ func noRetries(ctx context.Context) context.Context {
 	return scaleset.WithRequestRetry(ctx, func(c *scaleset.RetryConfig) { c.Max = 0 })
 }
 
-func TestGetFindsTheScaleSetByNameInTheDefaultRunnerGroup(t *testing.T) {
+func TestGetFindsTheScaleSetByNameInTheDefaultRunnerGroupWithItsStatistics(t *testing.T) {
 	fa := newFakeActions(t)
 	fa.addScaleSet("markmals/trove", 7, "tangerine")
 
@@ -28,8 +28,11 @@ func TestGetFindsTheScaleSetByNameInTheDefaultRunnerGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if set == nil || *set != (ScaleSet{ID: 7, Name: "tangerine"}) {
-		t.Errorf("Get = %+v, want scale set 7 named tangerine", set)
+	if set == nil || set.ID != 7 || set.Name != "tangerine" {
+		t.Fatalf("Get = %+v, want scale set 7 named tangerine", set)
+	}
+	if set.Statistics == nil || *set.Statistics != fakeStatistics {
+		t.Errorf("statistics = %+v, want %+v", set.Statistics, fakeStatistics)
 	}
 	query := fa.last(t, http.MethodGet, "/runnerscalesets").query
 	if query.Get("runnerGroupId") != "1" || query.Get("name") != "tangerine" {

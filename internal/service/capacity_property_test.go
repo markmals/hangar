@@ -182,13 +182,19 @@ func newGitHubModel(h *harness) *githubModel {
 	return &githubModel{h: h, assigned: map[string]map[int64]string{}}
 }
 
-// postLocked sends the message with the scale set's statistics.
+// postLocked sends the message with the scale set's statistics, which the
+// scale set reports from then on too. GitHub sends no request IDs with the
+// jobs it assigns; only offers carry them.
 func (m *githubModel) postLocked(repository string, message *scaleset.RunnerScaleSetMessage) int {
 	running := 0
 	for _, runner := range m.assigned[repository] {
 		if runner != "" {
 			running++
 		}
+	}
+	m.h.gh.setStats(repository, len(m.assigned[repository]), running)
+	if len(message.JobAvailableMessages) == 0 {
+		withoutRequestIDs(message)
 	}
 	return m.h.gh.post(repository, withStats(message, len(m.assigned[repository]), running))
 }

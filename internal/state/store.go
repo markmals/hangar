@@ -90,6 +90,31 @@ var migrations = []string{
 		repository TEXT NOT NULL,
 		message    TEXT NOT NULL
 	);`,
+	// Jobs are keyed by job ID: GitHub sends request ID 0 for every job it
+	// assigns without an offer. A job recorded under two request IDs keeps its
+	// first row.
+	`CREATE TABLE jobs_by_job_id (
+		id           INTEGER PRIMARY KEY,
+		repository   TEXT NOT NULL,
+		request_id   INTEGER NOT NULL,
+		job_id       TEXT NOT NULL,
+		workflow     TEXT NOT NULL,
+		workflow_ref TEXT NOT NULL,
+		name         TEXT NOT NULL,
+		run_id       INTEGER NOT NULL,
+		runner       TEXT NOT NULL DEFAULT '',
+		container    TEXT NOT NULL DEFAULT '',
+		state        TEXT NOT NULL CHECK (state IN ('acquired', 'running', 'finished')),
+		result       TEXT NOT NULL DEFAULT '',
+		acquired_at  INTEGER NOT NULL,
+		started_at   INTEGER,
+		finished_at  INTEGER,
+		UNIQUE (repository, job_id)
+	);
+	INSERT INTO jobs_by_job_id
+		SELECT * FROM jobs WHERE id IN (SELECT MIN(id) FROM jobs GROUP BY repository, job_id);
+	DROP TABLE jobs;
+	ALTER TABLE jobs_by_job_id RENAME TO jobs;`,
 }
 
 // migrate applies every migration newer than the database's user_version, each

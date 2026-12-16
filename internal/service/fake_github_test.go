@@ -318,13 +318,17 @@ func (g *fakeGitHub) CheckCredential(ctx context.Context) error { return nil }
 
 // ScaleSets
 
+// Get returns the scale set with the statistics setStats last gave it.
 func (g *fakeGitHub) Get(ctx context.Context, repository, name string) (*github.ScaleSet, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.record("Get", repository, name)
 	set, found := g.scaleSets[repository]
 	if !found || set.Name != name {
 		return nil, nil
 	}
+	stats := g.stats[repository]
+	set.Statistics = &stats
 	return &set, nil
 }
 

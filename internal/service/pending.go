@@ -12,9 +12,9 @@ import (
 const pendingOfferMaxAge = 10 * time.Minute
 
 // pendingOffers are the jobs a session was offered but had no room to
-// acquire, oldest first. GitHub does not offer an acknowledged job again, so
-// the session acquires them itself as room frees. The session loop changes
-// them; drain checks read them.
+// acquire, oldest first, each known by its job ID. GitHub does not offer an
+// acknowledged job again, so the session acquires them itself as room frees.
+// The session loop changes them; drain checks read them.
 type pendingOffers struct {
 	mu     sync.Mutex
 	offers []pendingOffer
@@ -30,7 +30,7 @@ func (p *pendingOffers) add(jobs []*scaleset.JobAvailable, at time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, job := range jobs {
-		pending := slices.ContainsFunc(p.offers, func(offer pendingOffer) bool { return offer.job.RunnerRequestID == job.RunnerRequestID })
+		pending := slices.ContainsFunc(p.offers, func(offer pendingOffer) bool { return offer.job.JobID == job.JobID })
 		if !pending {
 			p.offers = append(p.offers, pendingOffer{job: job, offeredAt: at})
 		}
@@ -49,10 +49,10 @@ func (p *pendingOffers) inherit(from *pendingOffers) {
 }
 
 // drop forgets the job's offer, if one is pending.
-func (p *pendingOffers) drop(requestID int64) {
+func (p *pendingOffers) drop(jobID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.offers = slices.DeleteFunc(p.offers, func(offer pendingOffer) bool { return offer.job.RunnerRequestID == requestID })
+	p.offers = slices.DeleteFunc(p.offers, func(offer pendingOffer) bool { return offer.job.JobID == jobID })
 }
 
 // expire forgets the offers made before cutoff.

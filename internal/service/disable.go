@@ -69,7 +69,7 @@ func (s *Service) disable(ctx context.Context, full string, who actor.Actor, dry
 	}
 	record.ScaleSetID, record.Enrollment, record.Actor = scaleSetID, state.Draining, who
 	if dryRun {
-		return s.predictDrain(record, receipt), nil
+		return s.predictDrain(ctx, record, receipt)
 	}
 	if err := s.state.PutRepository(ctx, record); err != nil {
 		return receipt, err
@@ -148,15 +148,21 @@ func (s *Service) scaleSetToRemove(ctx context.Context, full string, record stat
 }
 
 // predictDrain says whether a real disable would delete the scale set at once,
-// from what the service knows without reopening the session.
-func (s *Service) predictDrain(record state.Repository, receipt api.DisableReceipt) api.DisableReceipt {
-	live, _ := s.runners.countFor(record.FullName)
-	stats := s.sessions.stats(record.FullName)
-	if live == 0 && (stats == nil || stats.TotalAssignedJobs == 0) {
-		receipt.Changes = append(receipt.Changes, deleteScaleSetChange(record.ScaleSetID))
-		return receipt
+// deciding as finishDrain does, from the scale set's fresh statistics.
+func (s *Service) predictDrain(ctx context.Context, record state.Repository, receipt api.DisableReceipt) (api.DisableReceipt, error) {
+	repository := record.FullName
+	if live, _ := s.runners.countFor(repository); live > 0 || s.sessions.hasPendingOffers(repository) {
+		return draining(receipt, record, s.jobCounts(repository, nil), s.config.Pool.Label), nil
 	}
-	return draining(receipt, record, s.jobCounts(record.FullName, nil), s.config.Pool.Label)
+	set, err := s.scaleSets.Get(ctx, repository, s.config.Pool.Label)
+	if err != nil {
+		return receipt, err
+	}
+	if set != nil && !nothingAssigned(set.Statistics) {
+		return draining(receipt, record, s.jobCounts(repository, set.Statistics), s.config.Pool.Label), nil
+	}
+	receipt.Changes = append(receipt.Changes, deleteScaleSetChange(record.ScaleSetID))
+	return receipt, nil
 }
 
 func draining(receipt api.DisableReceipt, record state.Repository, counts api.JobCounts, label string) api.DisableReceipt {

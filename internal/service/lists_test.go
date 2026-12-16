@@ -17,18 +17,18 @@ func TestJobsListRunningFirstThenFinishedNewestFirstAcrossPages(t *testing.T) {
 	h.start()
 	ctx := context.Background()
 	for i := range int64(5) {
-		job := state.Job{Repository: "markmals/ref", RequestID: i + 1, Workflow: "CI", Name: "Check", RunID: 9, AcquiredAt: t0.Add(time.Duration(i) * time.Minute)}
+		job := state.Job{Repository: "markmals/ref", JobID: jobIDOf(i + 1), Workflow: "CI", Name: "Check", RunID: 9, AcquiredAt: t0.Add(time.Duration(i) * time.Minute)}
 		if _, err := h.store.InsertJob(ctx, job); err != nil {
 			t.Fatalf("InsertJob: %v", err)
 		}
 	}
-	h.store.StartJob(ctx, "markmals/ref", 2, "tangerine-00000002", "c2", t0.Add(10*time.Minute))
-	h.store.FinishJob(ctx, "markmals/ref", 1, "succeeded", t0.Add(30*time.Minute))
-	h.store.FinishJob(ctx, "markmals/ref", 3, "failed", t0.Add(20*time.Minute))
-	h.store.StartJob(ctx, "markmals/ref", 4, "tangerine-00000004", "c4", t0.Add(11*time.Minute))
-	h.store.FinishJob(ctx, "markmals/ref", 4, "canceled", t0.Add(40*time.Minute))
+	h.store.StartJob(ctx, "markmals/ref", jobIDOf(2), "tangerine-00000002", "c2", t0.Add(10*time.Minute))
+	h.store.FinishJob(ctx, "markmals/ref", jobIDOf(1), "succeeded", t0.Add(30*time.Minute))
+	h.store.FinishJob(ctx, "markmals/ref", jobIDOf(3), "failed", t0.Add(20*time.Minute))
+	h.store.StartJob(ctx, "markmals/ref", jobIDOf(4), "tangerine-00000004", "c4", t0.Add(11*time.Minute))
+	h.store.FinishJob(ctx, "markmals/ref", jobIDOf(4), "canceled", t0.Add(40*time.Minute))
 	h.clock.Advance(15 * time.Minute)
-	want := []int64{5, 2, 4, 1, 3}
+	want := []string{jobIDOf(5), jobIDOf(2), jobIDOf(4), jobIDOf(1), jobIDOf(3)}
 
 	var got []api.Job
 	target := "/v1/jobs?limit=2"
@@ -48,14 +48,14 @@ func TestJobsListRunningFirstThenFinishedNewestFirstAcrossPages(t *testing.T) {
 	if len(got) != len(want) {
 		t.Fatalf("jobs = %+v", got)
 	}
-	ids := map[int64]int64{}
+	ids := map[int64]string{}
 	jobs, _ := h.store.ListJobs(ctx, nil, 10)
 	for _, job := range jobs {
-		ids[job.ID] = job.RequestID
+		ids[job.ID] = job.JobID
 	}
 	for i := range want {
 		if ids[got[i].Id] != want[i] {
-			t.Fatalf("job %d = request %d, want %d", i, ids[got[i].Id], want[i])
+			t.Fatalf("job %d = %s, want %s", i, ids[got[i].Id], want[i])
 		}
 	}
 	running := got[1]

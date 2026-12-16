@@ -283,11 +283,32 @@ func jobBase(repository string, requestID int64) scaleset.JobMessageBase {
 		RunnerRequestID: requestID,
 		OwnerName:       owner,
 		RepositoryName:  name,
-		JobID:           "job",
+		JobID:           jobIDOf(requestID),
 		JobWorkflowRef:  repository + "/.github/workflows/ci.yml@refs/heads/main",
 		JobDisplayName:  "Check",
 		WorkflowRunID:   2025,
 	}
+}
+
+// jobIDOf is the job ID of the test job made with the request ID.
+func jobIDOf(requestID int64) string { return fmt.Sprintf("job-%d", requestID) }
+
+// withoutRequestIDs strips the runner request IDs from the message's jobs, as
+// GitHub sends the messages of a job it assigns without offering it first.
+func withoutRequestIDs(message *scaleset.RunnerScaleSetMessage) *scaleset.RunnerScaleSetMessage {
+	for _, m := range message.JobAvailableMessages {
+		m.RunnerRequestID = 0
+	}
+	for _, m := range message.JobAssignedMessages {
+		m.RunnerRequestID = 0
+	}
+	for _, m := range message.JobStartedMessages {
+		m.RunnerRequestID = 0
+	}
+	for _, m := range message.JobCompletedMessages {
+		m.RunnerRequestID = 0
+	}
+	return message
 }
 
 // assignment is GitHub's message that it assigned the jobs to the scale set,
@@ -363,7 +384,7 @@ func (h *harness) jobs() []api.Job {
 
 func (h *harness) job(repository string, requestID int64) (state.Job, bool) {
 	h.t.Helper()
-	job, found, err := h.store.Job(context.Background(), repository, requestID)
+	job, found, err := h.store.Job(context.Background(), repository, jobIDOf(requestID))
 	if err != nil {
 		h.t.Fatalf("Job: %v", err)
 	}

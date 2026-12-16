@@ -103,7 +103,7 @@ func (s *scaleSets) Get(ctx context.Context, repository, name string) (*ScaleSet
 	err := s.call(ctx, repository, func(ctx context.Context, client *scaleset.Client) error {
 		set, err := client.GetRunnerScaleSet(ctx, defaultRunnerGroupID, name)
 		if set != nil {
-			found = &ScaleSet{ID: set.ID, Name: set.Name}
+			found = &ScaleSet{ID: set.ID, Name: set.Name, Statistics: set.Statistics}
 		}
 		return err
 	})

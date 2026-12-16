@@ -16,12 +16,12 @@ func TestStartupRemovesLeftoverRunnersAndInterruptsUnfinishedJobs(t *testing.T) 
 	h.engine.leftovers = []engine.Runner{{Name: "tangerine-0000000a"}, {Name: "tangerine-0000000b"}}
 	ctx := context.Background()
 	for id := range int64(3) {
-		if _, err := h.store.InsertJob(ctx, state.Job{Repository: "markmals/ref", RequestID: id + 1, AcquiredAt: t0}); err != nil {
+		if _, err := h.store.InsertJob(ctx, state.Job{Repository: "markmals/ref", JobID: jobIDOf(id + 1), AcquiredAt: t0}); err != nil {
 			t.Fatalf("InsertJob: %v", err)
 		}
 	}
-	h.store.StartJob(ctx, "markmals/ref", 2, "tangerine-0000000a", "c", t0)
-	h.store.FinishJob(ctx, "markmals/ref", 3, "succeeded", t0)
+	h.store.StartJob(ctx, "markmals/ref", jobIDOf(2), "tangerine-0000000a", "c", t0)
+	h.store.FinishJob(ctx, "markmals/ref", jobIDOf(3), "succeeded", t0)
 
 	h.start()
 
@@ -81,8 +81,8 @@ func TestARepositoryEnabledWhileTheServiceStartsGetsOneSession(t *testing.T) {
 	if _, found := h.gh.scaleSet("markmals/ref"); found {
 		t.Fatal("the scale set was not deleted")
 	}
-	if opened := h.gh.count("OpenSession"); opened != 2 {
-		t.Fatalf("OpenSession calls = %d, want enable's and the drain check's", opened)
+	if opened := h.gh.count("OpenSession"); opened != 1 {
+		t.Fatalf("OpenSession calls = %d, want only enable's: the drain check reads fresh statistics", opened)
 	}
 }
 

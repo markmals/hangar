@@ -140,10 +140,10 @@ func TestPendingOffersOfCompletedOrStaleJobsAreDropped(t *testing.T) {
 	h := newTestHarness(t, oneSlot)
 	h.start()
 	h.enable("markmals/ref", orion)
-	h.deliver("markmals/ref", available("markmals/ref", 1, 2, 3))
+	h.deliver("markmals/ref", available("markmals/ref", 1, 3))
 	h.clock.Advance(pendingOfferMaxAge / 2)
-	h.deliver("markmals/ref", available("markmals/ref", 4))
-	h.deliver("markmals/ref", completed("markmals/ref", 2, "", "canceled"))
+	h.deliver("markmals/ref", available("markmals/ref", 2, 4))
+	h.deliver("markmals/ref", withoutRequestIDs(completed("markmals/ref", 2, "", "canceled")))
 	h.clock.Advance(pendingOfferMaxAge/2 + 1)
 	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
 	runner := h.waitLive("markmals/ref", 1)[0]

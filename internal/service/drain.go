@@ -19,27 +19,36 @@ type drainOutcome struct {
 // finishDrain deletes a draining repository's scale set if nothing is
 // assigned to it any more, recording the deletion as who's. Its live runners
 // and pending offers are assigned jobs, so while it has any the drain cannot
-// finish. Otherwise, as idle polls carry no statistics, it reopens the
-// session to read fresh ones; a repository that still has work keeps the
-// reopened session in a loop that takes over the old loop's offers. The
-// caller holds s.enrollment.
+// finish. Otherwise the scale set's fresh statistics say whether GitHub
+// still counts a job assigned: a session's arrive only with messages and can
+// stay stale. The caller holds s.enrollment.
 func (s *Service) finishDrain(ctx context.Context, record state.Repository, who actor.Actor) (drainOutcome, error) {
 	repository := record.FullName
 	if live, _ := s.runners.countFor(repository); live > 0 || s.sessions.hasPendingOffers(repository) {
 		return drainOutcome{counts: s.jobCounts(repository, nil)}, nil
 	}
+	set, err := s.scaleSets.Get(ctx, repository, s.config.Pool.Label)
+	if err != nil {
+		s.logger.Warn("could not read a draining repository's statistics", "repository", repository, "error", err)
+		return drainOutcome{counts: s.jobCounts(repository, nil)}, nil
+	}
+	if set != nil && !nothingAssigned(set.Statistics) {
+		return drainOutcome{counts: s.jobCounts(repository, set.Statistics)}, nil
+	}
+	return s.deleteDrained(ctx, record, who)
+}
+
+// deleteDrained closes the drained repository's session, deletes its scale
+// set and forgets the repository. A runner its loop started or an offer it
+// took before it stopped keeps the drain going, in a loop that takes over the
+// offers; so does a failed deletion.
+func (s *Service) deleteDrained(ctx context.Context, record state.Repository, who actor.Actor) (drainOutcome, error) {
+	repository := record.FullName
 	cached := s.jobCounts(repository, nil)
 	previous := s.stopSession(repository)
-	session, err := s.scaleSets.OpenSession(ctx, repository, record.ScaleSetID, s.owner)
-	if err != nil {
-		s.logger.Warn("could not reopen a draining repository's session", "repository", repository, "error", err)
+	if live, _ := s.runners.countFor(repository); live > 0 || previous != nil && previous.pending.size() > 0 {
 		return drainOutcome{counts: cached}, s.startSession(record, nil, previous)
 	}
-	stats := session.Statistics()
-	if live, _ := s.runners.countFor(repository); live > 0 || !nothingAssigned(stats) {
-		return drainOutcome{counts: s.jobCounts(repository, stats)}, s.startSession(record, session, previous)
-	}
-	s.closeSession(ctx, repository, session)
 	if err := s.scaleSets.Delete(ctx, repository, record.ScaleSetID); err != nil {
 		if restartErr := s.startSession(record, nil, previous); restartErr != nil {
 			return drainOutcome{counts: cached}, restartErr
