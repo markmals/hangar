@@ -36,7 +36,7 @@ func TestStartupRemovesLeftoverRunnersAndInterruptsUnfinishedJobs(t *testing.T) 
 	}
 }
 
-func TestStartupOpensSessionsForEnrolledAndDrainingRepositories(t *testing.T) {
+func TestStartupOpensSessionsForEnrolledAndDrainingRepositoriesAndRunsTheirAssignedJobs(t *testing.T) {
 	h := newTestHarness(t)
 	h.enrollDirectly("markmals/ref", state.Enabled)
 	h.enrollDirectly("markmals/trove", state.Draining)
@@ -44,8 +44,9 @@ func TestStartupOpensSessionsForEnrolledAndDrainingRepositories(t *testing.T) {
 
 	h.start()
 
-	h.waitPolling("markmals/ref", 2)
-	h.waitPolling("markmals/trove", 2)
+	h.waitLive("markmals/trove", 1)
+	h.waitPolling("markmals/ref", 1)
+	h.waitPolling("markmals/trove", 1)
 	status := h.status()
 	if len(status.Sessions) != 2 || status.Sessions[0].Repository != "markmals/ref" || status.Sessions[0].State != "connected" ||
 		status.Sessions[1].Enrollment != "draining" {
@@ -89,9 +90,8 @@ func TestShutdownStopsAcquiringKeepsScaleSetsAndRemovesRunnersAfterTheGrace(t *t
 	h := newTestHarness(t, func(c *config.Config) { c.Service.StopGrace = 200 * time.Millisecond })
 	h.start()
 	h.enable("markmals/ref", orion)
-	h.deliver("markmals/ref", available("markmals/ref", 1))
-	runner := h.engine.liveNames()[0]
-	acquisitions := h.gh.count("AcquireJobs")
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
+	runner := h.waitLive("markmals/ref", 1)[0]
 
 	began := time.Now()
 	if err := h.stop(); err != nil {
@@ -117,9 +117,10 @@ func TestShutdownStopsAcquiringKeepsScaleSetsAndRemovesRunnersAfterTheGrace(t *t
 		t.Fatal("the session was left open")
 	}
 	h.gh.post("markmals/ref", available("markmals/ref", 2))
+	h.gh.post("markmals/ref", assignment("markmals/ref", 2, 3))
 	time.Sleep(20 * time.Millisecond)
-	if h.gh.count("AcquireJobs") != acquisitions {
-		t.Fatal("a job was acquired after shutdown")
+	if h.gh.count("AcquireJobs") != 0 || len(h.engine.startedNames()) != 1 {
+		t.Fatal("a job was acquired or a runner started after shutdown")
 	}
 	if record, found := h.record("markmals/ref"); !found || record.Enrollment != state.Enabled {
 		t.Fatalf("record after shutdown = %+v, %v", record, found)
@@ -130,8 +131,8 @@ func TestShutdownEndsAsSoonAsTheLastRunnerExits(t *testing.T) {
 	h := newTestHarness(t, func(c *config.Config) { c.Service.StopGrace = time.Minute })
 	h.start()
 	h.enable("markmals/ref", orion)
-	h.deliver("markmals/ref", available("markmals/ref", 1))
-	runner := h.engine.liveNames()[0]
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
+	runner := h.waitLive("markmals/ref", 1)[0]
 
 	go func() {
 		time.Sleep(50 * time.Millisecond)

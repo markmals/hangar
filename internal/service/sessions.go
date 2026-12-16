@@ -28,8 +28,12 @@ type sessionLoop struct {
 
 	pending pendingOffers
 	// toStart is touched only by the loop's goroutine, and by whoever stopped
-	// the loop once it is done.
+	// the loop once it is done; so are the fields below.
 	toStart []queuedRunner
+	// acquiredSinceStats counts the jobs acquired since GitHub last reported
+	// statistics, which will count them assigned.
+	acquiredSinceStats int
+	startsHeldUntil    time.Time
 }
 
 type sessionView struct {
@@ -51,7 +55,7 @@ func (l *sessionLoop) connected(stats *scaleset.RunnerScaleSetStatistic, at time
 	defer l.mu.Unlock()
 	l.setState(api.Connected, at)
 	if stats != nil {
-		l.stats = stats
+		l.stats, l.acquiredSinceStats = stats, 0
 	}
 }
 
@@ -70,8 +74,20 @@ func (l *sessionLoop) failed(err error, at time.Time) {
 func (l *sessionLoop) setStats(stats *scaleset.RunnerScaleSetStatistic) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.stats = stats
+	l.stats, l.acquiredSinceStats = stats, 0
 }
+
+// assignedJobs is the latest TotalAssignedJobs GitHub reported, 0 before any.
+func (l *sessionLoop) assignedJobs() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.stats == nil {
+		return 0
+	}
+	return l.stats.TotalAssignedJobs
+}
+
+func (l *sessionLoop) startsHeld(now time.Time) bool { return now.Before(l.startsHeldUntil) }
 
 func (l *sessionLoop) view() sessionView {
 	l.mu.Lock()

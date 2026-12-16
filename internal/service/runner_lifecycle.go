@@ -5,17 +5,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"strconv"
-
-	"github.com/actions/scaleset"
+	"slices"
 
 	"github.com/markmals/hangar/internal/engine"
 	"github.com/markmals/hangar/internal/state"
 )
-
-// labelRequestID labels a runner with the request ID of the job it was
-// started for. GitHub may give the runner any job of its scale set.
-const labelRequestID = "dev.hangar.request-id"
 
 func newRunnerName(label string) string {
 	suffix := make([]byte, 4)
@@ -23,21 +17,21 @@ func newRunnerName(label string) string {
 	return label + "-" + hex.EncodeToString(suffix)
 }
 
-// startRunner starts one runner for an acquired job, in the slot reserved for
-// it; a runner that does not start gives the slot back, and one whose
+// startRunner starts one of the repository's runners, in the slot reserved
+// for it; a runner that does not start gives the slot back, and one whose
 // repository is no longer private ends the session (see launch).
-func (s *Service) startRunner(ctx context.Context, loop *sessionLoop, job *scaleset.JobAvailable) error {
+func (s *Service) startRunner(ctx context.Context, loop *sessionLoop) error {
 	name := newRunnerName(s.config.Pool.Label)
 	s.runners.add(&runner{name: name, repository: loop.repository, startedAt: s.now()})
 	jitConfig, err := s.scaleSets.JITConfig(ctx, loop.repository, loop.scaleSetID, name)
 	if err != nil {
-		s.runnerFailed(name, loop.repository, err)
+		s.runnerFailed(loop, name, err)
 		return nil
 	}
-	return s.launch(ctx, loop, queuedRunner{job: job, name: name, jitConfig: jitConfig, since: s.now()})
+	return s.launch(ctx, loop, queuedRunner{name: name, jitConfig: jitConfig, since: s.now()})
 }
 
-func (s *Service) runnerSpec(name, repository string, requestID int64, jitConfig string) engine.Spec {
+func (s *Service) runnerSpec(name, repository, jitConfig string) engine.Spec {
 	pool := s.config.Pool
 	return engine.Spec{
 		Name:      name,
@@ -45,13 +39,16 @@ func (s *Service) runnerSpec(name, repository string, requestID int64, jitConfig
 		JITConfig: jitConfig,
 		Limits:    engine.Limits{MemoryBytes: pool.MemoryBytes, CPUs: pool.CPUs, Processes: pool.Processes},
 		Network:   pool.Network,
-		Labels:    map[string]string{engine.LabelRepository: repository, labelRequestID: strconv.FormatInt(requestID, 10)},
+		Labels:    map[string]string{engine.LabelRepository: repository},
 	}
 }
 
-func (s *Service) runnerFailed(name, repository string, err error) {
+// runnerFailed gives back the slot of a runner that did not start, records
+// why, and holds the session's starts for startRetryDelay.
+func (s *Service) runnerFailed(loop *sessionLoop, name string, err error) {
 	s.releaseRunner(name)
-	s.recordEvent(state.EventError, repository, fmt.Sprintf("runner %s did not start: %v", name, err))
+	loop.startsHeldUntil = s.now().Add(startRetryDelay)
+	s.recordEvent(state.EventError, loop.repository, fmt.Sprintf("runner %s did not start: %v", name, err))
 }
 
 // releaseRunner forgets a runner that did not start and gives its slot back.
@@ -94,26 +91,39 @@ func (s *Service) runnerExited(exit engine.Exit) {
 	s.requestDrainCheck()
 }
 
-// sweepRunners removes runners past the job time limit, and idle runners
-// GitHub gave no job while no job waits for one.
+// sweepRunners removes runners past the job time limit and, of the runners
+// GitHub gave no job within the idle limit, as many as their repository has
+// idle runners beyond the jobs waiting for one, oldest first.
 func (s *Service) sweepRunners(ctx context.Context) {
 	now := s.now()
+	idle := map[string][]runner{}
 	for _, live := range s.runners.snapshot() {
 		age := now.Sub(live.startedAt)
 		switch {
 		case age >= s.config.Pool.JobTimeout:
 			s.removeRunner(ctx, live.name, "it reached the job time limit")
-		case !live.jobStarted && age >= idleRunnerTimeout && !s.jobsWaiting(live.repository):
-			s.removeRunner(ctx, live.name, "it stayed idle with no job waiting")
+		case !live.jobStarted && age >= idleRunnerTimeout:
+			idle[live.repository] = append(idle[live.repository], live)
+		}
+	}
+	for repository, candidates := range idle {
+		slices.SortFunc(candidates, func(a, b runner) int { return a.startedAt.Compare(b.startedAt) })
+		for _, surplus := range candidates[:max(0, min(len(candidates), s.idleSurplus(repository)))] {
+			s.removeRunner(ctx, surplus.name, "it stayed idle with no job waiting")
 		}
 	}
 }
 
-// jobsWaiting reports whether the repository's latest statistics show jobs
-// assigned to its scale set and not yet running.
-func (s *Service) jobsWaiting(repository string) bool {
+// idleSurplus is how many of the repository's idle runners exceed the jobs
+// its latest statistics show waiting for a runner (assigned less running);
+// none without statistics.
+func (s *Service) idleSurplus(repository string) int {
 	stats := s.sessions.stats(repository)
-	return stats == nil || stats.TotalAssignedJobs-stats.TotalRunningJobs > 0
+	if stats == nil {
+		return 0
+	}
+	live, busy := s.runners.countFor(repository)
+	return (live - busy) - (stats.TotalAssignedJobs - stats.TotalRunningJobs)
 }
 
 func (s *Service) removeLeftoverRunners(ctx context.Context) error {

@@ -1,6 +1,7 @@
 // Package service is hangar's service: it holds one message session per
-// enrolled repository, shares the pool's job slots among them, starts one
-// single-job runner per acquired job, and serves the API.
+// enrolled repository, shares the pool's job slots among them, starts a
+// single-job runner for each job GitHub assigns to a repository's scale set,
+// and serves the API.
 package service
 
 import (

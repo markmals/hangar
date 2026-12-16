@@ -105,7 +105,8 @@ func TestStatusReportsSlotsInUseAndTheImage(t *testing.T) {
 	h := newTestHarness(t)
 	h.start()
 	h.enable("markmals/ref", orion)
-	h.deliver("markmals/ref", available("markmals/ref", 1))
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
+	h.waitLive("markmals/ref", 1)
 
 	status := h.status()
 

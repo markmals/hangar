@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/actions/scaleset"
-
 	"github.com/markmals/hangar/internal/config"
 	"github.com/markmals/hangar/internal/failure"
 	"github.com/markmals/hangar/internal/state"
@@ -19,24 +17,24 @@ func TestPrivacyAnswerIsReusedForAtMostSixtySeconds(t *testing.T) {
 	checks := func() int { return len(h.gh.callsOf("GetRepository")) }
 
 	before := checks()
-	h.deliver("markmals/ref", available("markmals/ref", 1))
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
+	h.waitLive("markmals/ref", 1)
 	if checks() != before+1 {
 		t.Fatalf("GetRepository calls = %d, want %d", checks(), before+1)
 	}
 
 	h.clock.Advance(60 * time.Second)
-	h.deliver("markmals/ref", available("markmals/ref", 2))
+	h.deliver("markmals/ref", assignment("markmals/ref", 2, 2))
+	h.waitLive("markmals/ref", 2)
 	if checks() != before+1 {
 		t.Fatalf("a 60-second-old answer was not reused: %d calls", checks())
 	}
 
 	h.clock.Advance(time.Second)
-	h.deliver("markmals/ref", available("markmals/ref", 3))
+	h.deliver("markmals/ref", assignment("markmals/ref", 3, 3))
+	h.waitLive("markmals/ref", 3)
 	if checks() != before+2 {
 		t.Fatalf("a 61-second-old answer was reused: %d calls", checks())
-	}
-	if live := h.engine.live(); live != 3 {
-		t.Fatalf("live runners = %d", live)
 	}
 }
 
@@ -55,9 +53,9 @@ func TestPrivacyIsConfirmedAgainBeforeARunnerStartsOnceTheAnswerAged(t *testing.
 	}
 	h.gh.mu.Unlock()
 
-	id := h.gh.post("markmals/ref", available("markmals/ref", 1))
+	id := h.gh.post("markmals/ref", assignment("markmals/ref", 1, 1))
 
-	h.eventually("the offer is handled", func() bool {
+	h.eventually("the assignment is handled", func() bool {
 		_, recorded := h.record("markmals/ref")
 		return h.gh.isAcked(id) || !recorded
 	})
@@ -100,11 +98,12 @@ func TestARunnerWhosePrivacyCheckFailsStartsWhenTheCheckIsRetried(t *testing.T) 
 	h.start()
 	h.enable("markmals/ref", orion)
 	h.failPrivacyCheckAtStart(false)
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
 
-	h.gh.post("markmals/ref", available("markmals/ref", 1))
+	h.settle("markmals/ref")
 
-	h.waitRunnerFor("markmals/ref", 1)
-	h.deliver("markmals/ref", &scaleset.RunnerScaleSetMessage{})
+	h.waitLive("markmals/ref", 1)
+	h.settle("markmals/ref")
 	if started := h.engine.startedNames(); len(started) != 1 {
 		t.Fatalf("runners started = %v, want one", started)
 	}
@@ -122,13 +121,14 @@ func TestARunnerThatCannotBeConfirmedPrivateForTenMinutesIsDropped(t *testing.T)
 	h.start()
 	h.enable("markmals/ref", orion)
 	h.failPrivacyCheckAtStart(true)
-	h.deliver("markmals/ref", available("markmals/ref", 1))
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
+	h.settle("markmals/ref")
 	if used, _ := h.svc.slots.usage(); used != 1 {
 		t.Fatalf("slots used = %d, want the waiting runner's", used)
 	}
 
-	h.clock.Advance(10*time.Minute + time.Second)
-	h.deliver("markmals/ref", &scaleset.RunnerScaleSetMessage{})
+	h.clock.Advance(queuedRunnerMaxAge + time.Second)
+	h.settle("markmals/ref")
 
 	h.eventually("the waiting runner gives its slot back", func() bool {
 		used, _ := h.svc.slots.usage()
@@ -150,10 +150,12 @@ func TestAPendingOfferOfARepositoryFoundPublicGetsNoRunner(t *testing.T) {
 	h.start()
 	h.enable("markmals/ref", orion)
 	h.deliver("markmals/ref", available("markmals/ref", 1, 2))
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
+	runner := h.waitLive("markmals/ref", 1)[0]
 	h.clock.Advance(privacyMaxAge + time.Second)
 	h.gh.setVisibility("markmals/ref", "public")
 
-	h.engine.crash(h.engine.liveNames()[0])
+	h.gh.post("markmals/ref", withStats(completed("markmals/ref", 1, runner, "succeeded"), 0, 0))
 
 	h.eventually("the repository is disabled", func() bool {
 		_, recorded := h.record("markmals/ref")
@@ -204,10 +206,8 @@ func TestARepositoryFoundPublicIsDisabledAtOnceAndItsJobGetsNoRunner(t *testing.
 		t.Fatalf("changes = %+v", changes)
 	}
 	// The other repository keeps its runners.
-	h.deliver("markmals/trove", available("markmals/trove", 1))
-	if h.engine.live() != 1 {
-		t.Fatal("the private repository's job got no runner")
-	}
+	h.deliver("markmals/trove", assignment("markmals/trove", 1, 1))
+	h.waitLive("markmals/trove", 1)
 }
 
 func TestAPublicRepositoryWhoseScaleSetCannotBeDeletedIsLeftDrainingAndFinishedLater(t *testing.T) {

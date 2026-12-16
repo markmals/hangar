@@ -8,13 +8,13 @@ import (
 	"github.com/actions/scaleset"
 )
 
-// pendingOfferMaxAge is how long a session keeps an offer it has no slot for.
+// pendingOfferMaxAge is how long a session keeps an offer it has no room for.
 const pendingOfferMaxAge = 10 * time.Minute
 
-// pendingOffers are the jobs a session was offered but had no free slot for,
-// oldest first. GitHub does not offer an acknowledged job again, so the
-// session acquires them itself as slots free. The session loop changes them;
-// drain checks read them.
+// pendingOffers are the jobs a session was offered but had no room to
+// acquire, oldest first. GitHub does not offer an acknowledged job again, so
+// the session acquires them itself as room frees. The session loop changes
+// them; drain checks read them.
 type pendingOffers struct {
 	mu     sync.Mutex
 	offers []pendingOffer

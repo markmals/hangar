@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -287,6 +288,50 @@ func jobBase(repository string, requestID int64) scaleset.JobMessageBase {
 		JobDisplayName:  "Check",
 		WorkflowRunID:   2025,
 	}
+}
+
+// assignment is GitHub's message that it assigned the jobs to the scale set,
+// with its statistics: total jobs assigned, none running.
+func assignment(repository string, total int, requestIDs ...int64) *scaleset.RunnerScaleSetMessage {
+	message := &scaleset.RunnerScaleSetMessage{Statistics: &scaleset.RunnerScaleSetStatistic{TotalAssignedJobs: total}}
+	for _, id := range requestIDs {
+		message.JobAssignedMessages = append(message.JobAssignedMessages, &scaleset.JobAssigned{JobMessageBase: jobBase(repository, id)})
+	}
+	return message
+}
+
+// withStats gives the message GitHub's statistics.
+func withStats(message *scaleset.RunnerScaleSetMessage, assigned, running int) *scaleset.RunnerScaleSetMessage {
+	message.Statistics = &scaleset.RunnerScaleSetStatistic{TotalAssignedJobs: assigned, TotalRunningJobs: running}
+	return message
+}
+
+// statistics is a message that carries only GitHub's statistics.
+func statistics(assigned, running int) *scaleset.RunnerScaleSetMessage {
+	return withStats(&scaleset.RunnerScaleSetMessage{}, assigned, running)
+}
+
+// liveFor lists the repository's live runners in start order.
+func (h *harness) liveFor(repository string) []string {
+	var names []string
+	for _, name := range h.engine.liveNames() {
+		if h.engine.spec(name).Labels[engine.LabelRepository] == repository {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// waitLive waits until the repository has exactly count live runners and
+// returns them in start order.
+func (h *harness) waitLive(repository string, count int) []string {
+	h.t.Helper()
+	var names []string
+	h.eventually(fmt.Sprintf("%s has %d live runners", repository, count), func() bool {
+		names = h.liveFor(repository)
+		return len(names) == count
+	})
+	return names
 }
 
 func available(repository string, requestIDs ...int64) *scaleset.RunnerScaleSetMessage {

@@ -30,6 +30,9 @@ type fakeEngine struct {
 	violations []string
 	nextID     int
 	log        *eventLog
+	// onStart sees each started runner's spec and how many runners of its
+	// repository are live with it.
+	onStart func(spec engine.Spec, liveForRepository int)
 }
 
 func newFakeEngine(slots int, log *eventLog) *fakeEngine {
@@ -39,13 +42,21 @@ func newFakeEngine(slots int, log *eventLog) *fakeEngine {
 func (e *fakeEngine) Name() string { return "docker" }
 
 func (e *fakeEngine) Start(ctx context.Context, spec engine.Spec) (engine.Runner, error) {
+	started, live, err := e.start(ctx, spec)
+	if err == nil && e.onStart != nil {
+		e.onStart(spec, live)
+	}
+	return started, err
+}
+
+func (e *fakeEngine) start(ctx context.Context, spec engine.Spec) (engine.Runner, int, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.startErr != nil {
-		return engine.Runner{}, e.startErr
+		return engine.Runner{}, 0, e.startErr
 	}
 	if err := ctx.Err(); err != nil {
-		return engine.Runner{}, err
+		return engine.Runner{}, 0, err
 	}
 	if live := e.liveLocked(); live >= e.slots {
 		e.violations = append(e.violations, fmt.Sprintf("started %s with %d runners live and %d slots", spec.Name, live, e.slots))
@@ -55,7 +66,14 @@ func (e *fakeEngine) Start(ctx context.Context, spec engine.Spec) (engine.Runner
 	e.runners[spec.Name] = runner
 	e.order = append(e.order, spec.Name)
 	e.log.add("start " + spec.Name)
-	return engine.Runner{Name: spec.Name, ID: runner.id, Labels: spec.Labels, StartedAt: time.Now()}, nil
+	repository := spec.Labels[engine.LabelRepository]
+	liveForRepository := 0
+	for _, each := range e.runners {
+		if each.live && each.spec.Labels[engine.LabelRepository] == repository {
+			liveForRepository++
+		}
+	}
+	return engine.Runner{Name: spec.Name, ID: runner.id, Labels: spec.Labels, StartedAt: time.Now()}, liveForRepository, nil
 }
 
 func (e *fakeEngine) Remove(ctx context.Context, name string) error {

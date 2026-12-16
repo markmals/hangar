@@ -6,10 +6,10 @@ import (
 )
 
 // slots counts the pool's job slots in use, shared by every session: one per
-// reserved job and per live runner, held from reservation until the runner's
-// exit. Each poll reports the capacity free when it starts; when capacity
-// changes, every poll in flight that reported another is interrupted, so its
-// session polls again with the new capacity. Interrupting a poll loses
+// runner, held from the reservation made to start it until its exit. Each
+// poll registers the capacity free when it starts; when capacity changes,
+// every poll in flight registered with another is interrupted, so its session
+// tends and polls again with the new capacity. Interrupting a poll loses
 // nothing: a message leaves the queue only when it is acknowledged.
 type slots struct {
 	mu       sync.Mutex
@@ -80,6 +80,13 @@ func (s *slots) stop() {
 	defer s.mu.Unlock()
 	s.stopping = true
 	s.changedLocked()
+}
+
+// free is the capacity a poll would report now.
+func (s *slots) free() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.capacityLocked()
 }
 
 func (s *slots) usage() (used, total int) {

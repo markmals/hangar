@@ -15,8 +15,10 @@ import (
 // it public; the repository is then disabled.
 var errNotPrivate = errors.New("the repository is no longer private")
 
-// handleMessage acts on one message. Every step is idempotent, because GitHub
-// redelivers a message until it is acknowledged; an error leaves the message
+// handleMessage acts on one message: it acquires offered jobs first, then
+// records the jobs' history. The session starts runners from the statistics
+// before its next poll. Every step is idempotent, because GitHub redelivers a
+// message until it is acknowledged; an error leaves the message
 // unacknowledged and drops the session.
 func (s *Service) handleMessage(ctx context.Context, loop *sessionLoop, session github.Session, message *scaleset.RunnerScaleSetMessage) error {
 	if message.Statistics != nil {
@@ -24,6 +26,12 @@ func (s *Service) handleMessage(ctx context.Context, loop *sessionLoop, session 
 	}
 	if err := s.acquireAvailable(ctx, loop, session, message.JobAvailableMessages); err != nil {
 		return err
+	}
+	for _, assigned := range message.JobAssignedMessages {
+		loop.pending.drop(assigned.RunnerRequestID)
+		if err := s.recordJob(ctx, loop.repository, assigned.JobMessageBase); err != nil {
+			return err
+		}
 	}
 	for _, started := range message.JobStartedMessages {
 		if err := s.jobStarted(ctx, loop.repository, started); err != nil {
@@ -39,8 +47,8 @@ func (s *Service) handleMessage(ctx context.Context, loop *sessionLoop, session 
 	return nil
 }
 
-// acquireAvailable keeps the offered jobs not yet acquired pending, then
-// acquires as many pending offers as there are free slots.
+// acquireAvailable keeps the offered jobs not yet recorded pending, then
+// acquires as many pending offers as there is room for.
 func (s *Service) acquireAvailable(ctx context.Context, loop *sessionLoop, session github.Session, offered []*scaleset.JobAvailable) error {
 	fresh, err := s.unseenJobs(ctx, loop.repository, offered)
 	if err != nil {
@@ -51,49 +59,38 @@ func (s *Service) acquireAvailable(ctx context.Context, loop *sessionLoop, sessi
 }
 
 // acquirePending acquires the session's pending offers, oldest first, as many
-// as there are free slots, after confirming the repository is still private,
-// and starts one runner for each job GitHub grants. An offer GitHub does not
-// grant is dropped: the job is no longer its scale set's to take.
+// as acquireRoom allows, after confirming the repository is still private,
+// and records each job GitHub grants. Acquiring holds no slot and starts no
+// runner: GitHub then counts the job assigned, and the session provisions
+// from that. An offer GitHub does not grant is dropped: the job is no longer
+// its scale set's to take.
 func (s *Service) acquirePending(ctx context.Context, loop *sessionLoop, session github.Session) error {
 	loop.pending.expire(s.now().Add(-pendingOfferMaxAge))
-	reserved := s.slots.reserve(loop.pending.size())
-	if reserved == 0 {
+	count := min(loop.pending.size(), s.acquireRoom(loop, s.slots.free()))
+	if count <= 0 {
 		return nil
 	}
 	if err := s.requirePrivate(ctx, loop.repository); err != nil {
-		s.slots.release(reserved)
 		return err
 	}
-	offers := loop.pending.oldest(reserved)
+	offers := loop.pending.oldest(count)
 	granted, err := session.AcquireJobs(ctx, requestIDs(offers))
 	if err != nil {
-		s.slots.release(reserved)
 		return err
 	}
-	loop.pending.dropOldest(reserved)
+	loop.pending.dropOldest(count)
 	jobs := grantedJobs(offers, granted)
-	s.slots.release(reserved - len(jobs))
-	return s.startAcquired(ctx, loop, jobs)
-}
-
-// startAcquired records each acquired job and starts its runner, in the slots
-// reserved for them; a job it does not reach gives its slot back.
-func (s *Service) startAcquired(ctx context.Context, loop *sessionLoop, jobs []*scaleset.JobAvailable) error {
-	for i, job := range jobs {
-		if err := s.recordAcquired(ctx, loop.repository, job); err != nil {
-			s.slots.release(len(jobs) - i)
-			return err
-		}
-		if err := s.startRunner(ctx, loop, job); err != nil {
-			s.slots.release(len(jobs) - i - 1)
+	loop.acquiredSinceStats += len(jobs)
+	for _, job := range jobs {
+		if err := s.recordJob(ctx, loop.repository, job.JobMessageBase); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// unseenJobs drops offers of jobs already acquired: a redelivered message
-// must not acquire a job twice.
+// unseenJobs drops offers of jobs already recorded: a redelivered message
+// must not acquire a job twice, nor one GitHub already assigned.
 func (s *Service) unseenJobs(ctx context.Context, repository string, offered []*scaleset.JobAvailable) ([]*scaleset.JobAvailable, error) {
 	seen := map[int64]bool{}
 	var fresh []*scaleset.JobAvailable
@@ -135,8 +132,14 @@ func grantedJobs(offered []*scaleset.JobAvailable, granted []int64) []*scaleset.
 	return jobs
 }
 
-func (s *Service) recordAcquired(ctx context.Context, repository string, job *scaleset.JobAvailable) error {
-	_, err := s.state.InsertJob(ctx, state.Job{
+// recordJob records a job assigned to the repository's scale set, once: an
+// assigned job may also have been offered, and GitHub redelivers messages.
+func (s *Service) recordJob(ctx context.Context, repository string, job scaleset.JobMessageBase) error {
+	_, found, err := s.state.Job(ctx, repository, job.RunnerRequestID)
+	if err != nil || found {
+		return err
+	}
+	_, err = s.state.InsertJob(ctx, state.Job{
 		Repository:  repository,
 		RequestID:   job.RunnerRequestID,
 		JobID:       job.JobID,
@@ -173,11 +176,17 @@ func workflowPath(workflowRef string) string {
 }
 
 func (s *Service) jobStarted(ctx context.Context, repository string, message *scaleset.JobStarted) error {
+	if err := s.recordJob(ctx, repository, message.JobMessageBase); err != nil {
+		return err
+	}
 	container := s.runners.markJobStarted(message.RunnerName)
 	return s.state.StartJob(ctx, repository, message.RunnerRequestID, message.RunnerName, container, s.now())
 }
 
 func (s *Service) jobCompleted(ctx context.Context, repository string, message *scaleset.JobCompleted) error {
+	if err := s.recordJob(ctx, repository, message.JobMessageBase); err != nil {
+		return err
+	}
 	if err := s.state.FinishJob(ctx, repository, message.RunnerRequestID, message.Result, s.now()); err != nil {
 		return err
 	}

@@ -224,6 +224,7 @@ func TestASessionLoopEnableReplacesHandsItsPendingOffersOn(t *testing.T) {
 	h.start()
 	h.enable("markmals/ref", orion)
 	h.deliver("markmals/ref", available("markmals/ref", 1, 2))
+	h.settle("markmals/ref")
 	h.gh.mu.Lock()
 	h.gh.nextID++
 	h.gh.scaleSets["markmals/ref"] = github.ScaleSet{ID: h.gh.nextID, Name: "tangerine"}
@@ -234,15 +235,18 @@ func TestASessionLoopEnableReplacesHandsItsPendingOffersOn(t *testing.T) {
 	if !sameActions(receipt.Changes, "open-session") {
 		t.Fatalf("changes = %+v, want the loop replaced", receipt.Changes)
 	}
-	h.engine.crash(h.engine.liveNames()[0])
-	h.waitRunnerFor("markmals/ref", 2)
+	h.eventually("the new loop acquires the pending offer", func() bool { return h.gh.count("AcquireJobs") == 2 })
+	if acquisitions := h.gh.callsOf("AcquireJobs"); acquisitions[0].Detail != "[1]" || acquisitions[1].Detail != "[2]" {
+		t.Fatalf("AcquireJobs = %+v", acquisitions)
+	}
 }
 
 func TestEnablingADrainingRepositorySetsTheVariableAgainAndKeepsItsScaleSet(t *testing.T) {
 	h := newTestHarness(t)
 	h.start()
 	first := h.enable("markmals/ref", orion)
-	h.deliver("markmals/ref", available("markmals/ref", 1))
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
+	h.waitLive("markmals/ref", 1)
 	h.gh.setStats("markmals/ref", 1, 1)
 	if receipt := h.disable("markmals/ref", orion); receipt.Outcome != "draining" {
 		t.Fatalf("disable outcome = %s", receipt.Outcome)

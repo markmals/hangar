@@ -121,9 +121,9 @@ func TestGetRepoReportsEnrollmentScaleSetAndJobCounts(t *testing.T) {
 	h := newTestHarness(t)
 	h.start()
 	enabled := h.enable("markmals/ref", orion)
-	h.deliver("markmals/ref", available("markmals/ref", 1))
-	runner := h.engine.liveNames()[0]
-	h.deliver("markmals/ref", started("markmals/ref", 1, runner))
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
+	runner := h.waitLive("markmals/ref", 1)[0]
+	h.deliver("markmals/ref", withStats(started("markmals/ref", 1, runner), 1, 1))
 
 	var repo api.Repository
 	h.ok(http.MethodGet, "/v1/repos/markmals/ref", orion, nil, &repo)

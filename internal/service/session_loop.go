@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/actions/scaleset"
+
 	"github.com/markmals/hangar/internal/api"
 	"github.com/markmals/hangar/internal/github"
 	"github.com/markmals/hangar/internal/state"
@@ -110,10 +112,9 @@ func (s *Service) closeSession(ctx context.Context, repository string, session g
 
 // serveSession polls the session and handles each message, acknowledging it
 // once handled, until the session fails or ctx ends. Before each poll, which
-// a change in the free capacity interrupts, it starts the runners it has
-// waiting and acquires the offers it still has pending. Ending ctx interrupts
-// a poll but not work on a job, so a stopped loop never leaves a job
-// half-acquired or half-started.
+// a change in the free capacity interrupts, it tends the session. Ending ctx
+// interrupts a poll but not work on a job, so a stopped loop never leaves a
+// job half-acquired or a runner half-started.
 func (s *Service) serveSession(ctx context.Context, loop *sessionLoop, session github.Session) error {
 	work := context.WithoutCancel(ctx)
 	lastMessageID := 0
@@ -121,26 +122,14 @@ func (s *Service) serveSession(ctx context.Context, loop *sessionLoop, session g
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := s.startQueued(work, loop); err != nil {
+		if err := s.tend(work, loop, session); err != nil {
 			return err
 		}
-		if err := s.acquirePending(work, loop, session); err != nil {
+		message, err := s.poll(ctx, loop, session, lastMessageID)
+		if err != nil {
 			return err
 		}
-		pollCtx, interrupt := context.WithCancel(ctx)
-		capacity, end := s.slots.beginPoll(interrupt)
-		message, err := session.GetMessage(pollCtx, lastMessageID, capacity)
-		end()
-		interrupted := pollCtx.Err() != nil
-		interrupt()
-		switch {
-		case ctx.Err() != nil:
-			return ctx.Err()
-		case err != nil && interrupted:
-			continue
-		case err != nil:
-			return err
-		case message == nil:
+		if message == nil {
 			continue
 		}
 		if err := s.handleMessage(work, loop, session, message); err != nil {
@@ -151,4 +140,39 @@ func (s *Service) serveSession(ctx context.Context, loop *sessionLoop, session g
 		}
 		lastMessageID = message.MessageID
 	}
+}
+
+// tend starts the runners waiting for a privacy answer, acquires pending
+// offers, then starts runners for the assigned jobs no runner covers.
+func (s *Service) tend(ctx context.Context, loop *sessionLoop, session github.Session) error {
+	if err := s.startQueued(ctx, loop); err != nil {
+		return err
+	}
+	if err := s.acquirePending(ctx, loop, session); err != nil {
+		return err
+	}
+	return s.provision(ctx, loop)
+}
+
+// poll waits for the session's next message. It reports as its capacity the
+// free slots the session's assigned and newly acquired jobs do not need, so
+// GitHub never gives it more jobs than the pool can run. It returns no
+// message when the poll was interrupted, or skipped because the session has
+// work to do in the free slots first: they may have freed after it tended.
+func (s *Service) poll(ctx context.Context, loop *sessionLoop, session github.Session, lastMessageID int) (*scaleset.RunnerScaleSetMessage, error) {
+	pollCtx, interrupt := context.WithCancel(ctx)
+	defer interrupt()
+	capacity, end := s.slots.beginPoll(interrupt)
+	defer end()
+	if s.hasWork(loop, capacity) {
+		return nil, nil
+	}
+	message, err := session.GetMessage(pollCtx, lastMessageID, max(0, s.acquireRoom(loop, capacity)))
+	switch {
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	case err != nil && pollCtx.Err() != nil:
+		return nil, nil
+	}
+	return message, err
 }

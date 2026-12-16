@@ -40,9 +40,9 @@ func TestDisableDrainsARunningJobAndDeletesTheScaleSetOnlyOnceNothingIsAssigned(
 	h := newTestHarness(t)
 	h.start()
 	h.enable("markmals/ref", orion)
-	h.deliver("markmals/ref", available("markmals/ref", 1))
-	runner := h.engine.liveNames()[0]
-	h.deliver("markmals/ref", started("markmals/ref", 1, runner))
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
+	runner := h.waitLive("markmals/ref", 1)[0]
+	h.deliver("markmals/ref", withStats(started("markmals/ref", 1, runner), 1, 1))
 	h.gh.setStats("markmals/ref", 1, 1)
 
 	receipt := h.disable("markmals/ref", markMac)
@@ -63,25 +63,33 @@ func TestDisableDrainsARunningJobAndDeletesTheScaleSetOnlyOnceNothingIsAssigned(
 		t.Fatalf("record = %+v", record)
 	}
 
-	// The runner exits while GitHub still counts the job as assigned.
-	opens := h.gh.count("OpenSession")
-	h.deliver("markmals/ref", completed("markmals/ref", 1, runner, "succeeded"))
-	h.eventually("the drain check reopens the session", func() bool { return h.gh.count("OpenSession") > opens })
-	h.waitPolling("markmals/ref", 2)
+	// The runner exits while GitHub still counts the job as assigned, so the
+	// job gets another runner and the scale set stays.
+	h.engine.crash(runner)
+	var replacement string
+	h.eventually("another runner takes the assigned job", func() bool {
+		live := h.liveFor("markmals/ref")
+		if len(live) == 1 && live[0] != runner {
+			replacement = live[0]
+		}
+		return replacement != ""
+	})
+	h.svc.checkDrains(context.Background())
 	if _, found := h.gh.scaleSet("markmals/ref"); !found {
 		t.Fatal("scale set deleted while a job was still assigned")
 	}
 
 	h.gh.setStats("markmals/ref", 0, 0)
-	h.svc.checkDrains(context.Background())
+	h.deliver("markmals/ref", withStats(completed("markmals/ref", 1, replacement, "succeeded"), 0, 0))
 
-	if _, found := h.gh.scaleSet("markmals/ref"); found {
-		t.Fatal("scale set not deleted after the drain")
-	}
+	h.eventually("the drain finishes", func() bool {
+		_, found := h.gh.scaleSet("markmals/ref")
+		return !found
+	})
 	if _, found := h.record("markmals/ref"); found {
 		t.Fatal("repository still recorded after the drain")
 	}
-	if h.log.index("exit "+runner) > h.log.lastIndex("Delete markmals/ref") {
+	if h.log.index("exit "+replacement) > h.log.lastIndex("Delete markmals/ref") {
 		t.Fatal("scale set deleted before the runner exited")
 	}
 	var got api.Repository
@@ -96,9 +104,11 @@ func TestADrainKeepsAPendingOfferAndFinishesOnlyAfterItsJob(t *testing.T) {
 	h.start()
 	h.enable("markmals/ref", orion)
 	h.enable("markmals/trove", orion)
-	h.deliver("markmals/ref", available("markmals/ref", 1))
-	h.deliver("markmals/trove", available("markmals/trove", 7))
+	h.deliver("markmals/ref", assignment("markmals/ref", 1, 1))
+	refRunner := h.waitLive("markmals/ref", 1)[0]
+	// GitHub counts trove's job assigned once it is acquired.
 	h.gh.setStats("markmals/trove", 1, 0)
+	h.deliver("markmals/trove", available("markmals/trove", 7))
 	opens := len(h.gh.callsOfRepository("OpenSession", "markmals/trove"))
 
 	receipt := h.disable("markmals/trove", markMac)
@@ -110,22 +120,31 @@ func TestADrainKeepsAPendingOfferAndFinishesOnlyAfterItsJob(t *testing.T) {
 		t.Fatalf("OpenSession calls for markmals/trove = %d, want %d: the drain reopened a session with an offer pending", reopened, opens)
 	}
 
-	h.engine.crash(h.engine.liveNames()[0])
-	h.waitRunnerFor("markmals/trove", 7)
-	runner := h.engine.liveNames()[0]
+	h.deliver("markmals/ref", withStats(completed("markmals/ref", 1, refRunner, "succeeded"), 0, 0))
+	h.eventually("the pending offer is acquired once ref's slot frees", func() bool {
+		_, found := h.job("markmals/trove", 7)
+		return found
+	})
+	h.deliver("markmals/trove", assignment("markmals/trove", 1, 7))
+	runner := h.waitLive("markmals/trove", 1)[0]
 	h.svc.checkDrains(context.Background())
 	if _, found := h.gh.scaleSet("markmals/trove"); !found {
 		t.Fatal("scale set deleted while the pending job's runner lived")
 	}
 
-	h.engine.crash(runner)
+	h.deliver("markmals/trove", withStats(completed("markmals/trove", 7, runner, "succeeded"), 0, 0))
 	h.slotsSettled()
 	h.svc.checkDrains(context.Background())
 	if _, found := h.gh.scaleSet("markmals/trove"); !found {
-		t.Fatal("scale set deleted while GitHub still counted the job as assigned")
+		t.Fatal("scale set deleted while GitHub's fresh statistics still counted the job as assigned")
 	}
 
 	h.gh.setStats("markmals/trove", 0, 0)
+	h.deliver("markmals/trove", statistics(0, 0))
+	for _, live := range h.liveFor("markmals/trove") {
+		h.engine.crash(live)
+	}
+	h.slotsSettled()
 	h.svc.checkDrains(context.Background())
 	if _, found := h.gh.scaleSet("markmals/trove"); found {
 		t.Fatal("scale set not deleted once nothing was assigned")
