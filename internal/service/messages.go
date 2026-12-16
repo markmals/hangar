@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/actions/scaleset"
@@ -21,6 +22,7 @@ var errNotPrivate = errors.New("the repository is no longer private")
 // message until it is acknowledged; an error leaves the message
 // unacknowledged and drops the session.
 func (s *Service) handleMessage(ctx context.Context, loop *sessionLoop, session github.Session, message *scaleset.RunnerScaleSetMessage) error {
+	s.logMessage(loop.repository, message)
 	if message.Statistics != nil {
 		loop.setStats(message.Statistics)
 	}
@@ -45,6 +47,32 @@ func (s *Service) handleMessage(ctx context.Context, loop *sessionLoop, session 
 		}
 	}
 	return nil
+}
+
+// logMessage records what a message carried, so the journal shows how GitHub
+// drove the pool: its statistics and each job message's kind, request and job.
+func (s *Service) logMessage(repository string, message *scaleset.RunnerScaleSetMessage) {
+	var jobs []string
+	add := func(kind string, base scaleset.JobMessageBase) {
+		jobs = append(jobs, fmt.Sprintf("%s request=%d job=%s %q", kind, base.RunnerRequestID, base.JobID, base.JobDisplayName))
+	}
+	for _, m := range message.JobAvailableMessages {
+		add("available", m.JobMessageBase)
+	}
+	for _, m := range message.JobAssignedMessages {
+		add("assigned", m.JobMessageBase)
+	}
+	for _, m := range message.JobStartedMessages {
+		add("started", m.JobMessageBase)
+	}
+	for _, m := range message.JobCompletedMessages {
+		add("completed", m.JobMessageBase)
+	}
+	attrs := []any{"repository", repository, "messageId", message.MessageID, "jobs", jobs}
+	if stats := message.Statistics; stats != nil {
+		attrs = append(attrs, "assigned", stats.TotalAssignedJobs, "running", stats.TotalRunningJobs, "available", stats.TotalAvailableJobs)
+	}
+	s.logger.Info("message", attrs...)
 }
 
 // acquireAvailable keeps the offered jobs not yet recorded pending, then
