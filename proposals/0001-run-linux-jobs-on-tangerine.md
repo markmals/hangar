@@ -37,7 +37,7 @@ GitHub offers personal accounts no account-wide self-hosted runners: a runner re
 
 - Tangerine runs Ubuntu 26.04.1 with 16 cores (24 threads), 14 GiB of memory and 4 GiB of swap, 136 GB free disk, Docker 28.4 and `/dev/kvm`. It also hosts Plex, Transmission, troved, Samba, cloudflared and Tailscale, and it reaches the network over Wi-Fi only.
 - Of Mark's 122 active repositories, 33 are private; only 2 of those are Rust (ref, mela2sql). None of the private repositories' workflows uses `services:`, `container:` or Docker. Their Linux jobs install their tools with `jdx/mise-action`.
-- Nine private repositories' CI workflows pick their runner from the repository variables `LINUX_RUNNER` and `MACOS_RUNNER`, defaulting to GitHub's labels: ref (ref#2), mela2sql (mela2sql#3) and trove (trove#114), merged on 2026-12-16, with OpenEmu, Boxie, gourmand, magic-passport, field-guide and theme-parks in progress the same day. Every other workflow still names `ubuntu-latest` directly.
+- Since 2026-12-16, nine private repositories' CI workflows pick their runner from the repository variables `LINUX_RUNNER` and `MACOS_RUNNER`, defaulting to GitHub's labels: OpenEmu (`build-check.yml`), ref (ref#2), mela2sql (mela2sql#3), trove (trove#114), Boxie (Boxie#5), gourmand (gourmand#3), magic-passport (magic-passport#43), field-guide (field-guide#4) and theme-parks (theme-parks#1). Every other workflow still names `ubuntu-latest` directly.
 - Mark's release workflows deliberately restore no cache, so a lower-trust workflow cannot poison what a release builds.
 
 ### Relevant constraints and principles
