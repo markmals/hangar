@@ -58,6 +58,45 @@ func TestClassifyWorkflow(t *testing.T) {
 			reads:   true,
 		},
 		{
+			name: "reading the variable in a step's with reads it",
+			content: "jobs:\n  test:\n    runs-on: macos-15\n    steps:\n      - uses: ./.github/actions/setup\n" +
+				"        with:\n          runner: ${{ vars.LINUX_RUNNER }}\n",
+			reads: true,
+		},
+		{
+			name: "reading the variable in a run script reads it",
+			content: "jobs:\n  test:\n    runs-on: macos-15\n    steps:\n      - run: |\n          echo start\n" +
+				"          echo \"${{ vars.LINUX_RUNNER }}\"\n",
+			reads: true,
+		},
+		{
+			name:    "runs-on reading only the variable reads it",
+			content: "jobs:\n  test:\n    runs-on: ${{ vars.LINUX_RUNNER }}\n",
+			reads:   true,
+		},
+		{
+			name:    "expression property and variable names are case-insensitive",
+			content: "jobs:\n  test:\n    runs-on: ${{ VARS.linux_runner }}\n",
+			reads:   true,
+		},
+		{
+			name:     "a commented-out read is not a read",
+			content:  "jobs:\n  test:\n    # runs-on: ${{ vars.LINUX_RUNNER }}\n    runs-on: ubuntu-latest\n",
+			hardcode: []string{"ubuntu-latest"},
+		},
+		{
+			name:    "a key that spells the reference is not a read",
+			content: "env:\n  vars.LINUX_RUNNER: macos-15\njobs:\n  test:\n    runs-on: macos-15\n",
+		},
+		{
+			name:    "a file that is not YAML reads nothing",
+			content: "jobs: [\n  runs-on: ${{ vars.LINUX_RUNNER }}\n",
+		},
+		{
+			name:    "an empty file reads nothing and names no runner",
+			content: "",
+		},
+		{
 			name:    "a variable whose name starts with the pool's does not read it",
 			content: "jobs:\n  test:\n    runs-on: ${{ vars.LINUX_RUNNER_ARCH }}\n",
 		},

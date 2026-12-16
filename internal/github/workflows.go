@@ -93,17 +93,47 @@ func variableReference(variable string) *regexp.Regexp {
 // classifyWorkflow reports whether the workflow reads the variable and which
 // GitHub-hosted Linux labels its jobs name literally in runs-on.
 func classifyWorkflow(path string, content []byte, reads *regexp.Regexp) WorkflowFile {
-	return WorkflowFile{Path: path, ReadsVariable: reads.Match(content), HardcodedLabels: hostedLinuxLabels(content)}
+	file := WorkflowFile{Path: path}
+	var document yaml.Node
+	// A file that is not YAML does neither: GitHub cannot run it either.
+	if yaml.Unmarshal(content, &document) != nil {
+		return file
+	}
+	file.ReadsVariable = readsVariable(&document, reads)
+	file.HardcodedLabels = hostedLinuxLabels(&document)
+	return file
 }
 
-func hostedLinuxLabels(content []byte) []string {
+// readsVariable reports whether any value under node references the
+// variable. GitHub evaluates expressions only in values, never in keys or
+// comments.
+func readsVariable(node *yaml.Node, reads *regexp.Regexp) bool {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return reads.MatchString(node.Value)
+	case yaml.MappingNode:
+		for i := 1; i < len(node.Content); i += 2 {
+			if readsVariable(node.Content[i], reads) {
+				return true
+			}
+		}
+		return false
+	case yaml.AliasNode:
+		// The anchored node was visited where it is defined.
+		return false
+	}
+	return slices.ContainsFunc(node.Content, func(child *yaml.Node) bool { return readsVariable(child, reads) })
+}
+
+func hostedLinuxLabels(document *yaml.Node) []string {
 	var workflow struct {
 		Jobs map[string]struct {
 			RunsOn any `yaml:"runs-on"`
 		} `yaml:"jobs"`
 	}
-	// A file that is not YAML names no runner: GitHub cannot run it either.
-	if yaml.Unmarshal(content, &workflow) != nil {
+	// Jobs that are not a mapping of jobs name no runner: GitHub cannot run
+	// them either.
+	if document.Decode(&workflow) != nil {
 		return nil
 	}
 	var labels []string
