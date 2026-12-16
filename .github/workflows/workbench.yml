@@ -19,7 +19,9 @@ jobs:
     checks:
         name: Commits and change files
         if: github.head_ref != 'release' || github.event.pull_request.head.repo.full_name != github.repository
-        runs-on: ubuntu-latest
+        # The repository variable LINUX_RUNNER moves this job onto a self-hosted runner, as in CI;
+        # unset, it runs on GitHub's.
+        runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
         env:
             BASE_SHA: ${{ github.event.pull_request.base.sha }}
             HEAD_SHA: ${{ github.event.pull_request.head.sha }}
