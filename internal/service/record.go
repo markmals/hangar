@@ -24,10 +24,13 @@ func (s *Service) recordChange(ctx context.Context, who actor.Actor, target stri
 // recordEvent shows an event in service status and logs it. repository is
 // empty for an event about no repository.
 func (s *Service) recordEvent(kind state.EventKind, repository, message string) {
-	if kind == state.EventError {
+	switch kind {
+	case state.EventError:
 		s.logger.Error(message, "repository", repository)
-	} else {
+	case state.EventPrivacy:
 		s.logger.Warn(message, "kind", kind, "repository", repository)
+	default:
+		s.logger.Info(message, "kind", kind, "repository", repository)
 	}
 	err := s.state.RecordEvent(context.Background(), state.Event{At: s.now(), Kind: kind, Repository: repository, Message: message})
 	if err != nil {
