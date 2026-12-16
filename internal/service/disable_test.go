@@ -1,0 +1,142 @@
+package service
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"github.com/markmals/hangar/internal/api"
+	"github.com/markmals/hangar/internal/state"
+)
+
+func TestDisableWithNothingAssignedDeletesTheVariableAndThenTheScaleSet(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	enabled := h.enable("markmals/ref", orion)
+
+	receipt := h.disable("markmals/ref", markMac)
+
+	if receipt.Outcome != "disabled" || receipt.ScaleSet != nil || receipt.Jobs != nil || receipt.Variable.Value != nil {
+		t.Fatalf("receipt = %+v", receipt)
+	}
+	if !sameActions(receipt.Changes, "delete-variable", "delete-scale-set") {
+		t.Fatalf("changes = %+v", receipt.Changes)
+	}
+	if h.log.index("DeleteVariable markmals/ref") > h.log.index("Delete markmals/ref") {
+		t.Fatal("the scale set was deleted before the variable")
+	}
+	if _, found := h.gh.scaleSet("markmals/ref"); found {
+		t.Fatalf("scale set %d still exists", *enabled.ScaleSet.Id)
+	}
+	if _, found := h.gh.variable("markmals/ref"); found {
+		t.Fatal("variable still set")
+	}
+	if _, found := h.record("markmals/ref"); found {
+		t.Fatal("repository still recorded")
+	}
+}
+
+func TestDisableDrainsARunningJobAndDeletesTheScaleSetOnlyOnceNothingIsAssigned(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	h.enable("markmals/ref", orion)
+	h.deliver("markmals/ref", available("markmals/ref", 1))
+	runner := h.engine.liveNames()[0]
+	h.deliver("markmals/ref", started("markmals/ref", 1, runner))
+	h.gh.setStats("markmals/ref", 1, 1)
+
+	receipt := h.disable("markmals/ref", markMac)
+
+	if receipt.Outcome != "draining" || receipt.Jobs == nil || receipt.Jobs.Assigned != 1 || receipt.Jobs.Running != 1 {
+		t.Fatalf("receipt = %+v", receipt)
+	}
+	if !sameActions(receipt.Changes, "delete-variable") || len(receipt.Caveats) != 1 {
+		t.Fatalf("changes = %+v, caveats %v", receipt.Changes, receipt.Caveats)
+	}
+	if receipt.Caveats[0] != "1 assigned job still runs on the pool; the scale set is deleted when it finishes" {
+		t.Fatalf("caveat = %q", receipt.Caveats[0])
+	}
+	if _, found := h.gh.variable("markmals/ref"); found {
+		t.Fatal("variable still set while draining")
+	}
+	if record, _ := h.record("markmals/ref"); record.Enrollment != state.Draining {
+		t.Fatalf("record = %+v", record)
+	}
+
+	// The runner exits while GitHub still counts the job as assigned.
+	opens := h.gh.count("OpenSession")
+	h.deliver("markmals/ref", completed("markmals/ref", 1, runner, "succeeded"))
+	h.eventually("the drain check reopens the session", func() bool { return h.gh.count("OpenSession") > opens })
+	h.waitPolling("markmals/ref", 2)
+	if _, found := h.gh.scaleSet("markmals/ref"); !found {
+		t.Fatal("scale set deleted while a job was still assigned")
+	}
+
+	h.gh.setStats("markmals/ref", 0, 0)
+	h.svc.checkDrains(context.Background())
+
+	if _, found := h.gh.scaleSet("markmals/ref"); found {
+		t.Fatal("scale set not deleted after the drain")
+	}
+	if _, found := h.record("markmals/ref"); found {
+		t.Fatal("repository still recorded after the drain")
+	}
+	if h.log.index("exit "+runner) > h.log.lastIndex("Delete markmals/ref") {
+		t.Fatal("scale set deleted before the runner exited")
+	}
+	var got api.Repository
+	h.ok(http.MethodGet, "/v1/repos/markmals/ref", orion, nil, &got)
+	if got.Enrollment != "not-enrolled" {
+		t.Fatalf("enrollment = %s", got.Enrollment)
+	}
+}
+
+func TestDisableLeavesAVariableHangarDidNotSet(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	h.enable("markmals/ref", orion)
+	h.gh.variables["markmals/ref"]["LINUX_RUNNER"] = "ubuntu-24.04"
+
+	receipt := h.disable("markmals/ref", orion)
+
+	if value, _ := h.gh.variable("markmals/ref"); value != "ubuntu-24.04" {
+		t.Fatalf("variable = %q", value)
+	}
+	if receipt.Variable.Value == nil || *receipt.Variable.Value != "ubuntu-24.04" || len(receipt.Caveats) != 1 {
+		t.Fatalf("receipt = %+v", receipt)
+	}
+	if !sameActions(receipt.Changes, "delete-scale-set") {
+		t.Fatalf("changes = %+v", receipt.Changes)
+	}
+}
+
+func TestDisableOfARepositoryTheAppCannotSeeAndHangarNeverEnrolledIsNotFound(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+
+	failed := h.fail(http.MethodPost, "/v1/repos/markmals/ghost/disable", orion, nil, "NOT_FOUND", http.StatusNotFound)
+
+	if failed.Details["repository"] != "markmals/ghost" {
+		t.Fatalf("details = %v", failed.Details)
+	}
+}
+
+func TestDisableDryRunReportsTheChangesAndMakesNone(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	h.enable("markmals/ref", orion)
+	before := len(h.gh.mutations())
+
+	var receipt api.DisableReceipt
+	h.ok(http.MethodPost, "/v1/repos/markmals/ref/disable?dryRun=true", orion, nil, &receipt)
+
+	if !receipt.DryRun || receipt.Outcome != "disabled" || !sameActions(receipt.Changes, "delete-variable", "delete-scale-set") {
+		t.Fatalf("receipt = %+v", receipt)
+	}
+	if after := len(h.gh.mutations()); after != before {
+		t.Fatalf("dry run changed GitHub: %+v", h.gh.mutations()[before:])
+	}
+	if record, _ := h.record("markmals/ref"); record.Enrollment != state.Enabled {
+		t.Fatalf("record = %+v", record)
+	}
+}

@@ -1,0 +1,151 @@
+package service
+
+import (
+	"context"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/actions/scaleset"
+
+	"github.com/markmals/hangar/internal/api"
+	"github.com/markmals/hangar/internal/failure"
+)
+
+// sessionLoop holds one enrolled repository's message session: it opens the
+// session, reopening it with backoff when it drops, and serves its messages.
+type sessionLoop struct {
+	repository string
+	scaleSetID int
+	cancel     context.CancelFunc
+	done       chan struct{}
+
+	mu        sync.Mutex
+	state     api.SessionState
+	since     time.Time
+	lastError string
+	stats     *scaleset.RunnerScaleSetStatistic
+}
+
+type sessionView struct {
+	repository string
+	scaleSetID int
+	state      api.SessionState
+	since      time.Time
+	lastError  string
+}
+
+func (l *sessionLoop) setState(state api.SessionState, at time.Time) {
+	if l.state != state {
+		l.state, l.since = state, at
+	}
+}
+
+func (l *sessionLoop) connected(stats *scaleset.RunnerScaleSetStatistic, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.setState(api.Connected, at)
+	if stats != nil {
+		l.stats = stats
+	}
+}
+
+func (l *sessionLoop) failed(err error, at time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	state := api.BackingOff
+	if failure.Is(err, failure.Conflict) {
+		state = api.Conflict
+	}
+	l.setState(state, at)
+	l.lastError = err.Error()
+}
+
+// setStats keeps the latest statistics GitHub sent; idle polls send none.
+func (l *sessionLoop) setStats(stats *scaleset.RunnerScaleSetStatistic) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.stats = stats
+}
+
+func (l *sessionLoop) view() sessionView {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return sessionView{l.repository, l.scaleSetID, l.state, l.since, l.lastError}
+}
+
+// sessions are the running session loops, one per enrolled repository.
+type sessions struct {
+	mu     sync.Mutex
+	loops  map[string]*sessionLoop
+	closed bool
+}
+
+func newSessions() *sessions { return &sessions{loops: map[string]*sessionLoop{}} }
+
+func (s *sessions) add(loop *sessionLoop) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return failure.New(failure.Unavailable, "the service is stopping")
+	}
+	s.loops[loop.repository] = loop
+	return nil
+}
+
+func (s *sessions) remove(repository string) *sessionLoop {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	loop := s.loops[repository]
+	delete(s.loops, repository)
+	return loop
+}
+
+func (s *sessions) has(repository string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loops[repository] != nil
+}
+
+func (s *sessions) stats(repository string) *scaleset.RunnerScaleSetStatistic {
+	s.mu.Lock()
+	loop := s.loops[repository]
+	s.mu.Unlock()
+	if loop == nil {
+		return nil
+	}
+	loop.mu.Lock()
+	defer loop.mu.Unlock()
+	return loop.stats
+}
+
+// views lists every session, sorted by repository.
+func (s *sessions) views() []sessionView {
+	s.mu.Lock()
+	loops := make([]*sessionLoop, 0, len(s.loops))
+	for _, loop := range s.loops {
+		loops = append(loops, loop)
+	}
+	s.mu.Unlock()
+	views := make([]sessionView, 0, len(loops))
+	for _, loop := range loops {
+		views = append(views, loop.view())
+	}
+	sort.Slice(views, func(i, j int) bool { return views[i].repository < views[j].repository })
+	return views
+}
+
+// stopAll stops every loop for good: no loop starts after it.
+func (s *sessions) stopAll() {
+	s.mu.Lock()
+	s.closed = true
+	loops := s.loops
+	s.loops = map[string]*sessionLoop{}
+	s.mu.Unlock()
+	for _, loop := range loops {
+		loop.cancel()
+	}
+	for _, loop := range loops {
+		<-loop.done
+	}
+}
