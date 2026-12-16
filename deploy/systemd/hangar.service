@@ -1,0 +1,67 @@
+[Unit]
+Description=hangar: GitHub Actions jobs of private repositories in single-use containers
+Documentation=https://github.com/markmals/hangar
+# Runners are Docker containers on the hangar-runners network, which may only start once the
+# nftables rules that keep it off the LAN and the tailnet are loaded. Stopping or restarting
+# either unit stops or restarts the service with it.
+Requires=docker.service hangar-firewall.service
+After=docker.service hangar-firewall.service network-online.target
+Wants=network-online.target
+# A fresh install has no App key yet, so the service cannot start; give up after a few tries
+# instead of restarting forever (guides/setting-up-a-host.md).
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=hangar
+Group=hangar
+# Docker's socket is the service's only privilege, and it is root-equivalent on the host.
+SupplementaryGroups=docker
+ExecStart=/usr/bin/hangar service run --config /etc/hangar/config.toml
+Restart=on-failure
+RestartSec=10s
+# Stopping lets running jobs finish for the config's stop_grace (10m by default) before the
+# service removes their runners; this timeout must stay above it, or systemd kills the service
+# before it can clean up.
+TimeoutStopSec=11min
+
+# /run/hangar holds the API socket (0660). The directory admits the hangar group, whose members
+# may use the socket; the state directory admits no one else.
+RuntimeDirectory=hangar
+RuntimeDirectoryMode=0750
+StateDirectory=hangar
+StateDirectoryMode=0700
+UMask=0007
+# The App's private key, readable only by this service in $CREDENTIALS_DIRECTORY.
+LoadCredential=github-app-key:/etc/hangar/credentials/github-app-key
+
+# Hardening. The service needs the network, Docker's socket (connecting to a socket works on a
+# read-only file system) and its own directories, and nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

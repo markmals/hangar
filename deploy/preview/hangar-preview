@@ -1,0 +1,3 @@
+#!/bin/sh
+# The hangar command, talking to the preview instance's socket instead of the host's own service.
+HANGAR_SOCKET=/run/hangar-preview/hangar.sock exec /usr/bin/hangar "$@"

@@ -1,0 +1,22 @@
+# The preview instance's configuration: /etc/hangar-preview/config.toml (`mise run
+# preview:install`). Every key not set here keeps its default (deploy/config.toml). An install
+# keeps an existing file, so the App IDs below are filled in once.
+
+[github]
+# The same App as the host's own service: its client ID and installation ID. Required.
+app_client_id = ""
+installation_id = 0
+
+[service]
+socket = "/run/hangar-preview/hangar.sock"
+state_dir = "/var/lib/hangar-preview"
+
+[ssh]
+listen = ":2223"
+
+[pool]
+# Its own scale set label, so the preview never takes a production job.
+label = "tangerine-preview"
+slots = 1
+image = "hangar-preview-runner"
+network = "hangar-runners"
