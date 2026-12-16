@@ -1,0 +1,339 @@
+{
+    "description": "Result schemas of the commands that run on this machine. They share one namespace with the components of openapi.yaml: a $ref of the form #/components/schemas/<Name> names either. The output of a Host command is derived from its openapi.yaml result: a mutation or a single-host read adds `host`; a fanout read wraps its items, each with `host`, in HostItems.",
+    "schemas": {
+        "Version": {
+            "type": "object",
+            "required": ["version", "commit", "apiVersion"],
+            "properties": {
+                "version": { "type": "string" },
+                "commit": { "type": "string" },
+                "apiVersion": {
+                    "type": "integer",
+                    "description": "The service API major version this build speaks."
+                }
+            }
+        },
+        "HostItems": {
+            "type": "object",
+            "description": "The result of a read that asks several hosts. Each item carries the host it came from. A host that did not answer is listed in `unreachable` with its error, and `partial` is true; the command still exits 0. --limit applies to each host, and nextCursor resumes every host that had more.",
+            "required": ["items", "partial", "unreachable"],
+            "properties": {
+                "items": { "type": "array" },
+                "hasMore": { "type": "boolean" },
+                "nextCursor": { "type": ["string", "null"] },
+                "partial": { "type": "boolean" },
+                "unreachable": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["host", "error"],
+                        "properties": {
+                            "host": { "type": "string" },
+                            "error": { "$ref": "#/components/schemas/Error" }
+                        }
+                    }
+                }
+            }
+        },
+        "SearchResults": {
+            "type": "object",
+            "required": ["items", "hasMore", "nextCursor"],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": [
+                            "command",
+                            "id",
+                            "summary",
+                            "runs",
+                            "mutates",
+                            "effects",
+                            "score"
+                        ],
+                        "properties": {
+                            "command": {
+                                "type": "string",
+                                "description": "The exact command line, with placeholders for arguments."
+                            },
+                            "id": { "type": "string" },
+                            "summary": { "type": "string" },
+                            "runs": { "enum": ["local", "host", "local-service"] },
+                            "mutates": { "type": "boolean" },
+                            "effects": { "type": "string" },
+                            "score": { "type": "number", "minimum": 0, "maximum": 1 }
+                        }
+                    }
+                },
+                "hasMore": { "type": "boolean" },
+                "nextCursor": { "type": ["string", "null"] }
+            }
+        },
+        "CommandSchema": {
+            "type": "object",
+            "required": [
+                "id",
+                "command",
+                "summary",
+                "description",
+                "arguments",
+                "flags",
+                "runs",
+                "fanout",
+                "mutates",
+                "effects",
+                "dryRun",
+                "idempotency",
+                "requires",
+                "errors",
+                "examples",
+                "result"
+            ],
+            "properties": {
+                "id": { "type": "string" },
+                "command": { "type": "string" },
+                "summary": { "type": "string" },
+                "description": { "type": "string" },
+                "arguments": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["name", "description", "variadic"],
+                        "properties": {
+                            "name": { "type": "string" },
+                            "description": { "type": "string" },
+                            "variadic": { "type": "boolean" },
+                            "pattern": { "type": "string" }
+                        }
+                    }
+                },
+                "flags": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["name", "type", "description", "required"],
+                        "properties": {
+                            "name": { "type": "string" },
+                            "type": { "enum": ["string", "integer", "boolean", "duration"] },
+                            "description": { "type": "string" },
+                            "default": {},
+                            "required": { "type": "boolean" },
+                            "minimum": { "type": "integer" },
+                            "maximum": { "type": "integer" },
+                            "enum": { "type": "array", "items": { "type": "string" } }
+                        }
+                    }
+                },
+                "runs": { "enum": ["local", "host", "local-service"] },
+                "fanout": { "type": "boolean" },
+                "mutates": { "type": "boolean" },
+                "effects": { "type": "string" },
+                "dryRun": { "type": ["string", "null"] },
+                "idempotency": { "type": "string" },
+                "requires": { "type": "array", "items": { "type": "string" } },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["code", "when"],
+                        "properties": {
+                            "code": { "type": "string" },
+                            "when": { "type": "string" }
+                        }
+                    }
+                },
+                "examples": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["description", "command"],
+                        "properties": {
+                            "description": { "type": "string" },
+                            "command": { "type": "string" },
+                            "result": {},
+                            "error": {}
+                        }
+                    }
+                },
+                "result": {
+                    "type": "object",
+                    "description": "The JSON Schema of the command's output on stdout."
+                }
+            }
+        },
+        "DocumentResults": {
+            "type": "object",
+            "required": ["items", "hasMore", "nextCursor"],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["path", "title", "excerpt", "score"],
+                        "properties": {
+                            "path": { "type": "string" },
+                            "title": { "type": "string" },
+                            "excerpt": { "type": "string" },
+                            "score": { "type": "number", "minimum": 0, "maximum": 1 }
+                        }
+                    }
+                },
+                "hasMore": { "type": "boolean" },
+                "nextCursor": { "type": ["string", "null"] }
+            }
+        },
+        "Document": {
+            "type": "object",
+            "required": ["path", "title", "content"],
+            "properties": {
+                "path": { "type": "string" },
+                "title": { "type": "string" },
+                "content": { "type": "string", "description": "The document's Markdown." }
+            }
+        },
+        "HostRecord": {
+            "type": "object",
+            "description": "A host recorded on this machine by `hosts add`.",
+            "required": ["name", "address", "port", "hostKeyType", "hostKeyFingerprint"],
+            "properties": {
+                "name": { "type": "string" },
+                "address": { "type": "string" },
+                "port": { "type": "integer" },
+                "hostKeyType": { "type": "string" },
+                "hostKeyFingerprint": { "type": "string" }
+            }
+        },
+        "HostStatus": {
+            "type": "object",
+            "description": "A known host and whether its service answers. `kind` is `local` for this machine's service, reached through its socket, or `ssh` for a recorded host.",
+            "required": [
+                "name",
+                "kind",
+                "address",
+                "port",
+                "socket",
+                "hostKeyType",
+                "hostKeyFingerprint",
+                "reachable",
+                "error",
+                "version",
+                "apiVersion",
+                "pool"
+            ],
+            "properties": {
+                "name": { "type": "string" },
+                "kind": { "enum": ["local", "ssh"] },
+                "address": { "type": ["string", "null"] },
+                "port": { "type": ["integer", "null"] },
+                "socket": { "type": ["string", "null"] },
+                "hostKeyType": { "type": ["string", "null"] },
+                "hostKeyFingerprint": { "type": ["string", "null"] },
+                "reachable": { "type": "boolean" },
+                "error": {
+                    "oneOf": [{ "type": "null" }, { "$ref": "#/components/schemas/Error" }]
+                },
+                "version": { "type": ["string", "null"] },
+                "apiVersion": { "type": ["integer", "null"] },
+                "pool": { "oneOf": [{ "type": "null" }, { "$ref": "#/components/schemas/Pool" }] }
+            }
+        },
+        "HostList": {
+            "type": "object",
+            "required": ["items", "hasMore", "nextCursor"],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": { "$ref": "#/components/schemas/HostStatus" }
+                },
+                "hasMore": { "type": "boolean" },
+                "nextCursor": { "type": ["string", "null"] }
+            }
+        },
+        "HostReceipt": {
+            "type": "object",
+            "required": ["target", "dryRun", "outcome", "host", "service", "pool", "caveats"],
+            "properties": {
+                "target": { "type": "string" },
+                "dryRun": { "type": "boolean" },
+                "outcome": { "enum": ["added", "already-added", "removed"] },
+                "host": { "$ref": "#/components/schemas/HostRecord" },
+                "service": {
+                    "oneOf": [
+                        { "type": "null" },
+                        {
+                            "type": "object",
+                            "required": ["version", "apiVersion"],
+                            "properties": {
+                                "version": { "type": "string" },
+                                "apiVersion": { "type": "integer" }
+                            }
+                        }
+                    ]
+                },
+                "pool": { "oneOf": [{ "type": "null" }, { "$ref": "#/components/schemas/Pool" }] },
+                "caveats": { "type": "array", "items": { "type": "string" } }
+            }
+        },
+        "Context": {
+            "type": "object",
+            "description": "`selection` says why `selected` is the host a changing command would use: `flag` (--host), `environment` ($HANGAR_HOST), `only-host`, or `ambiguous` and `none`, when it would fail.",
+            "required": ["selected", "selection", "hosts"],
+            "properties": {
+                "selected": { "type": ["string", "null"] },
+                "selection": { "enum": ["flag", "environment", "only-host", "ambiguous", "none"] },
+                "hosts": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": [
+                            "name",
+                            "kind",
+                            "address",
+                            "port",
+                            "socket",
+                            "reachable",
+                            "error",
+                            "version",
+                            "apiVersion",
+                            "pool",
+                            "ssh"
+                        ],
+                        "properties": {
+                            "name": { "type": "string" },
+                            "kind": { "enum": ["local", "ssh"] },
+                            "address": { "type": ["string", "null"] },
+                            "port": { "type": ["integer", "null"] },
+                            "socket": { "type": ["string", "null"] },
+                            "reachable": { "type": "boolean" },
+                            "error": {
+                                "oneOf": [
+                                    { "type": "null" },
+                                    { "$ref": "#/components/schemas/Error" }
+                                ]
+                            },
+                            "version": { "type": ["string", "null"] },
+                            "apiVersion": { "type": ["integer", "null"] },
+                            "pool": {
+                                "oneOf": [
+                                    { "type": "null" },
+                                    { "$ref": "#/components/schemas/Pool" }
+                                ]
+                            },
+                            "ssh": {
+                                "description": "The service's SSH address and host key; reported for the local service only.",
+                                "oneOf": [
+                                    { "type": "null" },
+                                    { "$ref": "#/components/schemas/SSHInfo" }
+                                ]
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "None": {
+            "description": "The command prints no result on stdout."
+        }
+    }
+}
