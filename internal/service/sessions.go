@@ -25,6 +25,8 @@ type sessionLoop struct {
 	since     time.Time
 	lastError string
 	stats     *scaleset.RunnerScaleSetStatistic
+
+	pending pendingOffers
 }
 
 type sessionView struct {
@@ -74,7 +76,8 @@ func (l *sessionLoop) view() sessionView {
 	return sessionView{l.repository, l.scaleSetID, l.state, l.since, l.lastError}
 }
 
-// sessions are the running session loops, one per enrolled repository.
+// sessions are the running session loops, at most one per enrolled
+// repository: two would contend for the one message session GitHub allows.
 type sessions struct {
 	mu     sync.Mutex
 	loops  map[string]*sessionLoop
@@ -88,6 +91,9 @@ func (s *sessions) add(loop *sessionLoop) error {
 	defer s.mu.Unlock()
 	if s.closed {
 		return failure.New(failure.Unavailable, "the service is stopping")
+	}
+	if s.loops[loop.repository] != nil {
+		return failure.New(failure.Conflict, "%s already has a message session loop", loop.repository)
 	}
 	s.loops[loop.repository] = loop
 	return nil

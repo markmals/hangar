@@ -101,10 +101,15 @@ func (s *Service) closeSession(ctx context.Context, repository string, session g
 }
 
 // serveSession polls the session and handles each message, acknowledging it
-// once handled, until the session fails or ctx ends.
+// once handled, until the session fails or ctx ends. Before each poll, which
+// a change in the free capacity interrupts, it acquires the offers it still
+// has pending.
 func (s *Service) serveSession(ctx context.Context, loop *sessionLoop, session github.Session) error {
 	lastMessageID := 0
 	for {
+		if err := s.acquirePending(ctx, loop, session); err != nil {
+			return err
+		}
 		pollCtx, interrupt := context.WithCancel(ctx)
 		capacity, end := s.slots.beginPoll(interrupt)
 		message, err := session.GetMessage(pollCtx, lastMessageID, capacity)

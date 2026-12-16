@@ -72,9 +72,9 @@ type Service struct {
 	image    imageHolder
 	building sync.Mutex
 
-	// enrollment serializes enrollment changes: enable, disable, drains and
-	// privacy disables. A session loop never takes it, so its holder may stop
-	// a loop and wait for it.
+	// enrollment serializes enrollment changes and session starts: enable,
+	// disable, drains, privacy disables and startup. A session loop never
+	// takes it, so its holder may stop a loop and wait for it.
 	enrollment sync.Mutex
 	keys       sync.Mutex
 
@@ -202,17 +202,32 @@ func (s *Service) startUp(ctx context.Context) error {
 		return fmt.Errorf("find the runner image: %w", err)
 	}
 	s.setImage(current)
+	if err := s.startSessions(ctx); err != nil {
+		return err
+	}
+	s.goBackground(s.refreshImageDaily)
+	s.goBackground(s.housekeep)
+	return nil
+}
+
+// startSessions starts a session loop for every enrolled repository. The API
+// serves while the service starts, so a repository may already have the loop
+// enable started for it; it keeps that one.
+func (s *Service) startSessions(ctx context.Context) error {
+	s.enrollment.Lock()
+	defer s.enrollment.Unlock()
 	records, err := s.state.Repositories(ctx)
 	if err != nil {
 		return fmt.Errorf("read enrolled repositories: %w", err)
 	}
 	for _, record := range records {
+		if s.sessions.has(record.FullName) {
+			continue
+		}
 		if err := s.startSession(record, nil); err != nil {
 			return err
 		}
 	}
-	s.goBackground(s.refreshImageDaily)
-	s.goBackground(s.housekeep)
 	return nil
 }
 

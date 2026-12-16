@@ -53,6 +53,38 @@ func TestStartupOpensSessionsForEnrolledAndDrainingRepositories(t *testing.T) {
 	}
 }
 
+func TestARepositoryEnabledWhileTheServiceStartsGetsOneSession(t *testing.T) {
+	h := newTestHarness(t)
+	h.images.currentGate = make(chan struct{})
+	h.run()
+
+	receipt := h.enable("markmals/ref", orion)
+	close(h.images.currentGate)
+	h.waitStarted()
+
+	if len(receipt.Changes) != 3 || receipt.Changes[1].Action != "open-session" {
+		t.Fatalf("enable changes = %+v", receipt.Changes)
+	}
+	h.waitPolling("markmals/ref", 2)
+	if sessions := h.status().Sessions; len(sessions) != 1 || sessions[0].State != "connected" {
+		t.Fatalf("sessions = %+v, want the one enable opened", sessions)
+	}
+	record, _ := h.record("markmals/ref")
+	if err := h.svc.startSession(record, nil); err == nil {
+		t.Fatal("a second session loop started for markmals/ref")
+	}
+	disabled := h.disable("markmals/ref", orion)
+	if disabled.Outcome != "disabled" || h.gh.openSessions("markmals/ref") != 0 {
+		t.Fatalf("disable = %+v with %d sessions open", disabled, h.gh.openSessions("markmals/ref"))
+	}
+	if _, found := h.gh.scaleSet("markmals/ref"); found {
+		t.Fatal("the scale set was not deleted")
+	}
+	if opened := h.gh.count("OpenSession"); opened != 2 {
+		t.Fatalf("OpenSession calls = %d, want enable's and the drain check's", opened)
+	}
+}
+
 func TestShutdownStopsAcquiringKeepsScaleSetsAndRemovesRunnersAfterTheGrace(t *testing.T) {
 	h := newTestHarness(t, func(c *config.Config) { c.Service.StopGrace = 200 * time.Millisecond })
 	h.start()

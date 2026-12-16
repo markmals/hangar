@@ -41,6 +41,19 @@ func (s *Service) confirmPrivate(ctx context.Context, repository string) (bool, 
 	return true, nil
 }
 
+// requirePrivate confirms the repository is still private, as confirmPrivate
+// does, and fails with errNotPrivate when it is not.
+func (s *Service) requirePrivate(ctx context.Context, repository string) error {
+	private, err := s.confirmPrivate(ctx, repository)
+	if err != nil {
+		return err
+	}
+	if !private {
+		return errNotPrivate
+	}
+	return nil
+}
+
 // disableNonPrivate takes out a repository found no longer private at once:
 // its session is already closed; its variable and scale set are deleted
 // without waiting for assigned jobs, which get no runner.

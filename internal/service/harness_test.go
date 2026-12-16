@@ -126,10 +126,20 @@ func newHarness(t testingT, dir string, configure ...func(*config.Config)) *harn
 // start runs the service and waits for its startup to finish.
 func (h *harness) start() {
 	h.t.Helper()
+	h.run()
+	h.waitStarted()
+}
+
+// run runs the service without waiting for its startup.
+func (h *harness) run() {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
 	h.done = make(chan error, 1)
 	go func() { h.done <- h.svc.Run(ctx) }()
+}
+
+func (h *harness) waitStarted() {
+	h.t.Helper()
 	select {
 	case <-h.svc.started:
 	case err := <-h.done:

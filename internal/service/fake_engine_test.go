@@ -153,12 +153,14 @@ func (e *fakeEngine) violationList() []string {
 	return append([]string(nil), e.violations...)
 }
 
-// fakeImages builds images instantly unless a gate holds the build.
+// fakeImages builds images instantly unless a gate holds the build, and
+// answers Current at once unless currentGate holds it.
 type fakeImages struct {
-	mu      sync.Mutex
-	current *engine.Image
-	builds  []string
-	gate    chan struct{}
+	mu          sync.Mutex
+	current     *engine.Image
+	builds      []string
+	gate        chan struct{}
+	currentGate chan struct{}
 }
 
 func image(version string) engine.Image {
@@ -171,6 +173,12 @@ func image(version string) engine.Image {
 }
 
 func (i *fakeImages) Current(ctx context.Context) (*engine.Image, error) {
+	i.mu.Lock()
+	gate := i.currentGate
+	i.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return i.current, nil

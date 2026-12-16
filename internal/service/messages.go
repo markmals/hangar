@@ -31,6 +31,7 @@ func (s *Service) handleMessage(ctx context.Context, loop *sessionLoop, session 
 		}
 	}
 	for _, completed := range message.JobCompletedMessages {
+		loop.pending.drop(completed.RunnerRequestID)
 		if err := s.jobCompleted(ctx, loop.repository, completed); err != nil {
 			return err
 		}
@@ -38,38 +39,55 @@ func (s *Service) handleMessage(ctx context.Context, loop *sessionLoop, session 
 	return nil
 }
 
-// acquireAvailable acquires as many offered jobs as there are free slots,
-// after confirming the repository is still private, and starts one runner
-// for each job GitHub grants.
+// acquireAvailable keeps the offered jobs not yet acquired pending, then
+// acquires as many pending offers as there are free slots.
 func (s *Service) acquireAvailable(ctx context.Context, loop *sessionLoop, session github.Session, offered []*scaleset.JobAvailable) error {
 	fresh, err := s.unseenJobs(ctx, loop.repository, offered)
-	if err != nil || len(fresh) == 0 {
-		return err
-	}
-	private, err := s.confirmPrivate(ctx, loop.repository)
 	if err != nil {
 		return err
 	}
-	if !private {
-		return errNotPrivate
-	}
-	reserved := s.slots.reserve(len(fresh))
+	loop.pending.add(fresh, s.now())
+	return s.acquirePending(ctx, loop, session)
+}
+
+// acquirePending acquires the session's pending offers, oldest first, as many
+// as there are free slots, after confirming the repository is still private,
+// and starts one runner for each job GitHub grants. An offer GitHub does not
+// grant is dropped: the job is no longer its scale set's to take.
+func (s *Service) acquirePending(ctx context.Context, loop *sessionLoop, session github.Session) error {
+	loop.pending.expire(s.now().Add(-pendingOfferMaxAge))
+	reserved := s.slots.reserve(loop.pending.size())
 	if reserved == 0 {
 		return nil
 	}
-	granted, err := session.AcquireJobs(ctx, requestIDs(fresh[:reserved]))
+	if err := s.requirePrivate(ctx, loop.repository); err != nil {
+		s.slots.release(reserved)
+		return err
+	}
+	offers := loop.pending.oldest(reserved)
+	granted, err := session.AcquireJobs(ctx, requestIDs(offers))
 	if err != nil {
 		s.slots.release(reserved)
 		return err
 	}
-	jobs := grantedJobs(fresh[:reserved], granted)
+	loop.pending.dropOldest(reserved)
+	jobs := grantedJobs(offers, granted)
 	s.slots.release(reserved - len(jobs))
+	return s.startAcquired(ctx, loop, jobs)
+}
+
+// startAcquired records each acquired job and starts its runner, in the slots
+// reserved for them; a job it does not reach gives its slot back.
+func (s *Service) startAcquired(ctx context.Context, loop *sessionLoop, jobs []*scaleset.JobAvailable) error {
 	for i, job := range jobs {
 		if err := s.recordAcquired(ctx, loop.repository, job); err != nil {
 			s.slots.release(len(jobs) - i)
 			return err
 		}
-		s.startRunner(ctx, loop, job)
+		if err := s.startRunner(ctx, loop, job); err != nil {
+			s.slots.release(len(jobs) - i - 1)
+			return err
+		}
 	}
 	return nil
 }

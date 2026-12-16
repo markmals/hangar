@@ -56,7 +56,9 @@ type fakeGitHub struct {
 	acquire func(repository string, ids []int64) []int64
 	// onPoll sees every poll whose context is still live when it starts.
 	onPoll func(ctx context.Context, repository string, capacity int)
-	log    *eventLog
+	// onJIT runs inside every JITConfig call, before it returns.
+	onJIT func(repository string)
+	log   *eventLog
 }
 
 func newFakeGitHub(log *eventLog) *fakeGitHub {
@@ -350,8 +352,12 @@ func (g *fakeGitHub) OpenSession(ctx context.Context, repository string, id int,
 
 func (g *fakeGitHub) JITConfig(ctx context.Context, repository string, id int, runnerName string) (string, error) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.record("JITConfig", repository, runnerName)
+	onJIT := g.onJIT
+	g.mu.Unlock()
+	if onJIT != nil {
+		onJIT(repository)
+	}
 	return "jit-secret-" + runnerName, nil
 }
 

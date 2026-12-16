@@ -38,6 +38,65 @@ func TestPrivacyAnswerIsReusedForAtMostSixtySeconds(t *testing.T) {
 	}
 }
 
+func TestPrivacyIsConfirmedAgainBeforeARunnerStartsOnceTheAnswerAged(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	h.enable("markmals/ref", orion)
+	if private, err := h.svc.confirmPrivate(context.Background(), "markmals/ref"); !private || err != nil {
+		t.Fatalf("confirmPrivate = %v, %v", private, err)
+	}
+	h.clock.Advance(59 * time.Second)
+	h.gh.mu.Lock()
+	h.gh.onJIT = func(repository string) {
+		h.clock.Advance(2 * time.Second)
+		h.gh.setVisibility(repository, "public")
+	}
+	h.gh.mu.Unlock()
+
+	id := h.gh.post("markmals/ref", available("markmals/ref", 1))
+
+	h.eventually("the offer is handled", func() bool {
+		_, recorded := h.record("markmals/ref")
+		return h.gh.isAcked(id) || !recorded
+	})
+	if started := h.engine.startedNames(); len(started) != 0 {
+		t.Fatalf("runners started = %v for a repository public by the time its runner started", started)
+	}
+	h.eventually("the repository is disabled", func() bool {
+		_, recorded := h.record("markmals/ref")
+		return !recorded
+	})
+	if status := h.status(); len(status.Events) == 0 || status.Events[0].Kind != "privacy" {
+		t.Fatalf("events = %+v", status.Events)
+	}
+	h.slotsSettled()
+	if used, _ := h.svc.slots.usage(); used != 0 {
+		t.Fatalf("slots used = %d", used)
+	}
+}
+
+func TestAPendingOfferOfARepositoryFoundPublicGetsNoRunner(t *testing.T) {
+	h := newTestHarness(t, oneSlot)
+	h.start()
+	h.enable("markmals/ref", orion)
+	h.deliver("markmals/ref", available("markmals/ref", 1, 2))
+	h.clock.Advance(privacyMaxAge + time.Second)
+	h.gh.setVisibility("markmals/ref", "public")
+
+	h.engine.crash(h.engine.liveNames()[0])
+
+	h.eventually("the repository is disabled", func() bool {
+		_, recorded := h.record("markmals/ref")
+		return !recorded
+	})
+	if acquired, started := h.gh.count("AcquireJobs"), h.engine.startedNames(); acquired != 1 || len(started) != 1 {
+		t.Fatalf("AcquireJobs = %d, runners started %v; the pending offer of a public repository was taken", acquired, started)
+	}
+	if _, found := h.job("markmals/ref", 2); found {
+		t.Fatal("the pending offer of a public repository was recorded")
+	}
+}
+
 func TestARepositoryFoundPublicIsDisabledAtOnceAndItsJobGetsNoRunner(t *testing.T) {
 	h := newTestHarness(t)
 	h.start()
