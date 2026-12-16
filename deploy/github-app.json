@@ -1,5 +1,5 @@
 {
-    "name": "hangar",
+    "name": "hangar-markmals",
     "url": "https://github.com/markmals/hangar",
     "description": "Runs the GitHub Actions jobs of private markmals repositories on machines Mark owns, through runner scale sets.",
     "redirect_url": "https://github.com/markmals/hangar",

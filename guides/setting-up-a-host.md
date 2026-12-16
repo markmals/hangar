@@ -15,7 +15,7 @@ The service's settings are documented key by key in [`deploy/config.toml`](../de
 
 ### 1. Create the GitHub App (once)
 
-The App, named `hangar`, is the only credential the service uses. Its permissions are in [`deploy/github-app.json`](../deploy/github-app.json): Administration (read and write) to register scale sets, Variables (read and write) to set `LINUX_RUNNER`, Contents (read) to read workflow files, and Metadata (read). It has no webhook.
+The App, named `hangar-markmals` (GitHub reserves `hangar` for another account), is the only credential the service uses. Its permissions are in [`deploy/github-app.json`](../deploy/github-app.json): Administration (read and write) to register scale sets, Variables (read and write) to set `LINUX_RUNNER`, Contents (read) to read workflow files, and Metadata (read). It has no webhook.
 
 From a checkout of this repository on a Mac, open GitHub's manifest form:
 
@@ -31,11 +31,10 @@ Press the button, then **Create GitHub App for markmals**. GitHub redirects to t
 gh api -X POST /app-manifests/<code>/conversions > /tmp/hangar-app.json
 jq -r .client_id /tmp/hangar-app.json
 jq -r .pem /tmp/hangar-app.json > /tmp/hangar-app.pem
-op document create /tmp/hangar-app.pem --vault "Agentic Automation" --title "hangar GitHub App private key"
-rm /tmp/hangar-app.json /tmp/hangar-app.pem
+op document create /tmp/hangar-app.pem --vault "Agentic Automation" --title "hangar GitHub App private key" && rm /tmp/hangar-app.json /tmp/hangar-app.pem
 ```
 
-Note the client ID. Then install the App: open `https://github.com/apps/hangar/installations/new`, choose the markmals account and **All repositories**, and install. The installation's settings page address ends in its installation ID, `https://github.com/settings/installations/<installation-id>`; note it.
+Note the client ID. GitHub returns this key only once: if it is lost, open the App's settings, then **Credentials**, **Key pairs**, **New key**, which downloads a new one, and delete the lost key there. Then install the App: open `https://github.com/apps/hangar-markmals/installations/new`, choose the markmals account and **All repositories**, and install. The installation's settings page address ends in its installation ID, `https://github.com/settings/installations/<installation-id>`; note it.
 
 ### 2. Install the package on the host
 
