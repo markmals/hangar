@@ -91,6 +91,50 @@ func TestDisableDrainsARunningJobAndDeletesTheScaleSetOnlyOnceNothingIsAssigned(
 	}
 }
 
+func TestADrainKeepsAPendingOfferAndFinishesOnlyAfterItsJob(t *testing.T) {
+	h := newTestHarness(t, oneSlot)
+	h.start()
+	h.enable("markmals/ref", orion)
+	h.enable("markmals/trove", orion)
+	h.deliver("markmals/ref", available("markmals/ref", 1))
+	h.deliver("markmals/trove", available("markmals/trove", 7))
+	h.gh.setStats("markmals/trove", 1, 0)
+	opens := len(h.gh.callsOfRepository("OpenSession", "markmals/trove"))
+
+	receipt := h.disable("markmals/trove", markMac)
+
+	if receipt.Outcome != "draining" {
+		t.Fatalf("receipt = %+v", receipt)
+	}
+	if reopened := len(h.gh.callsOfRepository("OpenSession", "markmals/trove")); reopened != opens {
+		t.Fatalf("OpenSession calls for markmals/trove = %d, want %d: the drain reopened a session with an offer pending", reopened, opens)
+	}
+
+	h.engine.crash(h.engine.liveNames()[0])
+	h.waitRunnerFor("markmals/trove", 7)
+	runner := h.engine.liveNames()[0]
+	h.svc.checkDrains(context.Background())
+	if _, found := h.gh.scaleSet("markmals/trove"); !found {
+		t.Fatal("scale set deleted while the pending job's runner lived")
+	}
+
+	h.engine.crash(runner)
+	h.slotsSettled()
+	h.svc.checkDrains(context.Background())
+	if _, found := h.gh.scaleSet("markmals/trove"); !found {
+		t.Fatal("scale set deleted while GitHub still counted the job as assigned")
+	}
+
+	h.gh.setStats("markmals/trove", 0, 0)
+	h.svc.checkDrains(context.Background())
+	if _, found := h.gh.scaleSet("markmals/trove"); found {
+		t.Fatal("scale set not deleted once nothing was assigned")
+	}
+	if _, found := h.record("markmals/trove"); found {
+		t.Fatal("repository still recorded after the drain")
+	}
+}
+
 func TestDisableLeavesAVariableHangarDidNotSet(t *testing.T) {
 	h := newTestHarness(t)
 	h.start()

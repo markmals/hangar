@@ -219,6 +219,25 @@ func TestEnableWarnsWhenNoWorkflowReadsTheVariable(t *testing.T) {
 	}
 }
 
+func TestASessionLoopEnableReplacesHandsItsPendingOffersOn(t *testing.T) {
+	h := newTestHarness(t, oneSlot)
+	h.start()
+	h.enable("markmals/ref", orion)
+	h.deliver("markmals/ref", available("markmals/ref", 1, 2))
+	h.gh.mu.Lock()
+	h.gh.nextID++
+	h.gh.scaleSets["markmals/ref"] = github.ScaleSet{ID: h.gh.nextID, Name: "tangerine"}
+	h.gh.mu.Unlock()
+
+	receipt := h.enable("markmals/ref", orion)
+
+	if !sameActions(receipt.Changes, "open-session") {
+		t.Fatalf("changes = %+v, want the loop replaced", receipt.Changes)
+	}
+	h.engine.crash(h.engine.liveNames()[0])
+	h.waitRunnerFor("markmals/ref", 2)
+}
+
 func TestEnablingADrainingRepositorySetsTheVariableAgainAndKeepsItsScaleSet(t *testing.T) {
 	h := newTestHarness(t)
 	h.start()

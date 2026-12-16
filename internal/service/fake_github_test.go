@@ -45,13 +45,15 @@ type fakeGitHub struct {
 	stats     map[string]scaleset.RunnerScaleSetStatistic
 	openErr   map[string]error
 	repoErr   map[string]error
-	deleteErr map[string]error
-	queues    map[string]chan *scaleset.RunnerScaleSetMessage
-	open      map[string]int
-	calls     []call
-	polls     []poll
-	acked     map[int]bool
-	nextMsgID int
+	// repoErrOnce fails the repository's next GetRepository only.
+	repoErrOnce map[string]error
+	deleteErr   map[string]error
+	queues      map[string]chan *scaleset.RunnerScaleSetMessage
+	open        map[string]int
+	calls       []call
+	polls       []poll
+	acked       map[int]bool
+	nextMsgID   int
 	// acquire picks which offered request IDs GitHub grants; nil grants all.
 	acquire func(repository string, ids []int64) []int64
 	// onPoll sees every poll whose context is still live when it starts.
@@ -63,21 +65,22 @@ type fakeGitHub struct {
 
 func newFakeGitHub(log *eventLog) *fakeGitHub {
 	return &fakeGitHub{
-		repos:     map[string]github.Repository{},
-		variables: map[string]map[string]string{},
-		workflows: map[string][]github.WorkflowFile{},
-		names:     map[string]string{},
-		latest:    "2.330.0",
-		scaleSets: map[string]github.ScaleSet{},
-		nextID:    40,
-		stats:     map[string]scaleset.RunnerScaleSetStatistic{},
-		openErr:   map[string]error{},
-		repoErr:   map[string]error{},
-		deleteErr: map[string]error{},
-		queues:    map[string]chan *scaleset.RunnerScaleSetMessage{},
-		open:      map[string]int{},
-		acked:     map[int]bool{},
-		log:       log,
+		repos:       map[string]github.Repository{},
+		variables:   map[string]map[string]string{},
+		workflows:   map[string][]github.WorkflowFile{},
+		names:       map[string]string{},
+		latest:      "2.330.0",
+		scaleSets:   map[string]github.ScaleSet{},
+		nextID:      40,
+		stats:       map[string]scaleset.RunnerScaleSetStatistic{},
+		openErr:     map[string]error{},
+		repoErr:     map[string]error{},
+		repoErrOnce: map[string]error{},
+		deleteErr:   map[string]error{},
+		queues:      map[string]chan *scaleset.RunnerScaleSetMessage{},
+		open:        map[string]int{},
+		acked:       map[int]bool{},
+		log:         log,
 	}
 }
 
@@ -120,6 +123,16 @@ func (g *fakeGitHub) callsOf(method string) []call {
 }
 
 func (g *fakeGitHub) count(method string) int { return len(g.callsOf(method)) }
+
+func (g *fakeGitHub) callsOfRepository(method, repository string) []call {
+	var matching []call
+	for _, c := range g.callsOf(method) {
+		if c.Repository == repository {
+			matching = append(matching, c)
+		}
+	}
+	return matching
+}
 
 func (g *fakeGitHub) mutations() []call {
 	g.mu.Lock()
@@ -225,6 +238,10 @@ func (g *fakeGitHub) GetRepository(ctx context.Context, owner, name string) (git
 	full := owner + "/" + name
 	g.record("GetRepository", full, "")
 	if err := g.repoErr[full]; err != nil {
+		return github.Repository{}, err
+	}
+	if err := g.repoErrOnce[full]; err != nil {
+		delete(g.repoErrOnce, full)
 		return github.Repository{}, err
 	}
 	repo, found := g.repos[full]

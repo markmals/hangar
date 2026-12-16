@@ -70,7 +70,7 @@ func TestARepositoryEnabledWhileTheServiceStartsGetsOneSession(t *testing.T) {
 		t.Fatalf("sessions = %+v, want the one enable opened", sessions)
 	}
 	record, _ := h.record("markmals/ref")
-	if err := h.svc.startSession(record, nil); err == nil {
+	if err := h.svc.startSession(record, nil, nil); err == nil {
 		t.Fatal("a second session loop started for markmals/ref")
 	}
 	disabled := h.disable("markmals/ref", orion)

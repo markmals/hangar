@@ -24,9 +24,8 @@ func newRunnerName(label string) string {
 }
 
 // startRunner starts one runner for an acquired job, in the slot reserved for
-// it; a runner that does not start gives the slot back. The privacy answer
-// may have aged past privacyMaxAge since the job was acquired, so it is
-// confirmed again just before the start; the error ends the session.
+// it; a runner that does not start gives the slot back, and one whose
+// repository is no longer private ends the session (see launch).
 func (s *Service) startRunner(ctx context.Context, loop *sessionLoop, job *scaleset.JobAvailable) error {
 	name := newRunnerName(s.config.Pool.Label)
 	s.runners.add(&runner{name: name, repository: loop.repository, startedAt: s.now()})
@@ -35,19 +34,7 @@ func (s *Service) startRunner(ctx context.Context, loop *sessionLoop, job *scale
 		s.runnerFailed(name, loop.repository, err)
 		return nil
 	}
-	if err := s.requirePrivate(ctx, loop.repository); err != nil {
-		s.releaseRunner(name)
-		return err
-	}
-	started, err := s.engine.Start(ctx, s.runnerSpec(name, loop.repository, job.RunnerRequestID, jitConfig))
-	if err != nil {
-		s.removeRunner(context.WithoutCancel(ctx), name, "it failed to start")
-		s.runnerFailed(name, loop.repository, err)
-		return nil
-	}
-	s.runners.setID(name, started.ID)
-	s.logger.Info("runner started", "runner", name, "repository", loop.repository, "requestId", job.RunnerRequestID)
-	return nil
+	return s.launch(ctx, loop, queuedRunner{job: job, name: name, jitConfig: jitConfig, since: s.now()})
 }
 
 func (s *Service) runnerSpec(name, repository string, requestID int64, jitConfig string) engine.Spec {

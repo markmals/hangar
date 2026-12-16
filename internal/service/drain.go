@@ -17,29 +17,31 @@ type drainOutcome struct {
 }
 
 // finishDrain deletes a draining repository's scale set if nothing is
-// assigned to it any more, recording the deletion as who's. Idle polls carry
-// no statistics, so it reopens the session to read fresh ones; a repository
-// that still has work keeps the reopened session. The caller holds
-// s.enrollment.
+// assigned to it any more, recording the deletion as who's. Its live runners
+// and pending offers are assigned jobs, so while it has any the drain cannot
+// finish. Otherwise, as idle polls carry no statistics, it reopens the
+// session to read fresh ones; a repository that still has work keeps the
+// reopened session in a loop that takes over the old loop's offers. The
+// caller holds s.enrollment.
 func (s *Service) finishDrain(ctx context.Context, record state.Repository, who actor.Actor) (drainOutcome, error) {
 	repository := record.FullName
-	if live, _ := s.runners.countFor(repository); live > 0 {
+	if live, _ := s.runners.countFor(repository); live > 0 || s.sessions.hasPendingOffers(repository) {
 		return drainOutcome{counts: s.jobCounts(repository, nil)}, nil
 	}
 	cached := s.jobCounts(repository, nil)
-	s.stopSession(repository)
+	previous := s.stopSession(repository)
 	session, err := s.scaleSets.OpenSession(ctx, repository, record.ScaleSetID, s.owner)
 	if err != nil {
 		s.logger.Warn("could not reopen a draining repository's session", "repository", repository, "error", err)
-		return drainOutcome{counts: cached}, s.startSession(record, nil)
+		return drainOutcome{counts: cached}, s.startSession(record, nil, previous)
 	}
 	stats := session.Statistics()
 	if live, _ := s.runners.countFor(repository); live > 0 || !nothingAssigned(stats) {
-		return drainOutcome{counts: s.jobCounts(repository, stats)}, s.startSession(record, session)
+		return drainOutcome{counts: s.jobCounts(repository, stats)}, s.startSession(record, session, previous)
 	}
 	s.closeSession(ctx, repository, session)
 	if err := s.scaleSets.Delete(ctx, repository, record.ScaleSetID); err != nil {
-		if restartErr := s.startSession(record, nil); restartErr != nil {
+		if restartErr := s.startSession(record, nil, previous); restartErr != nil {
 			return drainOutcome{counts: cached}, restartErr
 		}
 		return drainOutcome{counts: cached}, err

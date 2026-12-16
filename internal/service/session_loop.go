@@ -11,8 +11,9 @@ import (
 )
 
 // startSession starts the repository's session loop, serving opened first
-// when it is not nil.
-func (s *Service) startSession(record state.Repository, opened github.Session) error {
+// when it is not nil. The loop takes over the pending offers and waiting
+// runners of predecessor, the stopped loop it replaces, when there is one.
+func (s *Service) startSession(record state.Repository, opened github.Session, predecessor *sessionLoop) error {
 	ctx, cancel := context.WithCancel(s.base)
 	loop := &sessionLoop{
 		repository: record.FullName,
@@ -22,26 +23,33 @@ func (s *Service) startSession(record state.Repository, opened github.Session) e
 		state:      api.BackingOff,
 		since:      s.now(),
 	}
+	if predecessor != nil {
+		loop.pending.inherit(&predecessor.pending)
+		loop.toStart, predecessor.toStart = predecessor.toStart, nil
+	}
 	if err := s.sessions.add(loop); err != nil {
 		cancel()
 		if opened != nil {
 			s.closeSession(ctx, record.FullName, opened)
 		}
+		s.abandon(loop)
 		return err
 	}
 	go s.runSession(ctx, loop, opened)
 	return nil
 }
 
-// stopSession stops the repository's loop, if it has one, and waits until it
-// has closed its session.
-func (s *Service) stopSession(repository string) {
+// stopSession stops the repository's loop, if it has one, waits until it has
+// closed its session, and returns it, for a loop that replaces it to take
+// over or for abandon. It returns nil when there was no loop.
+func (s *Service) stopSession(repository string) *sessionLoop {
 	loop := s.sessions.remove(repository)
 	if loop == nil {
-		return
+		return nil
 	}
 	loop.cancel()
 	<-loop.done
+	return loop
 }
 
 func (s *Service) runSession(ctx context.Context, loop *sessionLoop, session github.Session) {
@@ -102,12 +110,21 @@ func (s *Service) closeSession(ctx context.Context, repository string, session g
 
 // serveSession polls the session and handles each message, acknowledging it
 // once handled, until the session fails or ctx ends. Before each poll, which
-// a change in the free capacity interrupts, it acquires the offers it still
-// has pending.
+// a change in the free capacity interrupts, it starts the runners it has
+// waiting and acquires the offers it still has pending. Ending ctx interrupts
+// a poll but not work on a job, so a stopped loop never leaves a job
+// half-acquired or half-started.
 func (s *Service) serveSession(ctx context.Context, loop *sessionLoop, session github.Session) error {
+	work := context.WithoutCancel(ctx)
 	lastMessageID := 0
 	for {
-		if err := s.acquirePending(ctx, loop, session); err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := s.startQueued(work, loop); err != nil {
+			return err
+		}
+		if err := s.acquirePending(work, loop, session); err != nil {
 			return err
 		}
 		pollCtx, interrupt := context.WithCancel(ctx)
@@ -126,10 +143,10 @@ func (s *Service) serveSession(ctx context.Context, loop *sessionLoop, session g
 		case message == nil:
 			continue
 		}
-		if err := s.handleMessage(ctx, loop, session, message); err != nil {
+		if err := s.handleMessage(work, loop, session, message); err != nil {
 			return err
 		}
-		if err := session.DeleteMessage(context.WithoutCancel(ctx), message.MessageID); err != nil {
+		if err := session.DeleteMessage(work, message.MessageID); err != nil {
 			return err
 		}
 		lastMessageID = message.MessageID

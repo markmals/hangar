@@ -200,12 +200,13 @@ func (s *Service) applyEnable(ctx context.Context, plan *enablePlan, who actor.A
 // openSession opens the scale set's session now, so enabling fails when it
 // cannot, and hands it to a new session loop.
 func (s *Service) openSession(ctx context.Context, repository string, scaleSetID int) error {
-	s.stopSession(repository)
+	previous := s.stopSession(repository)
 	session, err := s.scaleSets.OpenSession(ctx, repository, scaleSetID, s.owner)
 	if err != nil {
+		s.abandon(previous)
 		return err
 	}
-	return s.startSession(state.Repository{FullName: repository, ScaleSetID: scaleSetID}, session)
+	return s.startSession(state.Repository{FullName: repository, ScaleSetID: scaleSetID}, session, previous)
 }
 
 func (s *Service) enableReceipt(plan *enablePlan, scaleSetID int, dryRun bool, who actor.Actor) api.EnableReceipt {

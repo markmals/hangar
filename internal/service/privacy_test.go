@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/actions/scaleset"
+
 	"github.com/markmals/hangar/internal/config"
 	"github.com/markmals/hangar/internal/failure"
 	"github.com/markmals/hangar/internal/state"
@@ -72,6 +74,74 @@ func TestPrivacyIsConfirmedAgainBeforeARunnerStartsOnceTheAnswerAged(t *testing.
 	h.slotsSettled()
 	if used, _ := h.svc.slots.usage(); used != 0 {
 		t.Fatalf("slots used = %d", used)
+	}
+}
+
+// failPrivacyCheckAtStart ages the privacy answer while a runner's
+// configuration is generated and makes GitHub fail the check before the
+// runner's start: once, or every time when persistent.
+func (h *harness) failPrivacyCheckAtStart(persistent bool) {
+	h.gh.mu.Lock()
+	defer h.gh.mu.Unlock()
+	h.gh.onJIT = func(repository string) {
+		h.clock.Advance(privacyMaxAge + time.Second)
+		h.gh.mu.Lock()
+		defer h.gh.mu.Unlock()
+		failures := h.gh.repoErrOnce
+		if persistent {
+			failures = h.gh.repoErr
+		}
+		failures[repository] = failure.New(failure.Unavailable, "GitHub did not answer")
+	}
+}
+
+func TestARunnerWhosePrivacyCheckFailsStartsWhenTheCheckIsRetried(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	h.enable("markmals/ref", orion)
+	h.failPrivacyCheckAtStart(false)
+
+	h.gh.post("markmals/ref", available("markmals/ref", 1))
+
+	h.waitRunnerFor("markmals/ref", 1)
+	h.deliver("markmals/ref", &scaleset.RunnerScaleSetMessage{})
+	if started := h.engine.startedNames(); len(started) != 1 {
+		t.Fatalf("runners started = %v, want one", started)
+	}
+	if jit := h.gh.count("JITConfig"); jit != 1 {
+		t.Fatalf("JITConfig calls = %d, want the first configuration reused", jit)
+	}
+	h.slotsSettled()
+	if used, _ := h.svc.slots.usage(); used != 1 {
+		t.Fatalf("slots used = %d with one live runner", used)
+	}
+}
+
+func TestARunnerThatCannotBeConfirmedPrivateForTenMinutesIsDropped(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	h.enable("markmals/ref", orion)
+	h.failPrivacyCheckAtStart(true)
+	h.deliver("markmals/ref", available("markmals/ref", 1))
+	if used, _ := h.svc.slots.usage(); used != 1 {
+		t.Fatalf("slots used = %d, want the waiting runner's", used)
+	}
+
+	h.clock.Advance(10*time.Minute + time.Second)
+	h.deliver("markmals/ref", &scaleset.RunnerScaleSetMessage{})
+
+	h.eventually("the waiting runner gives its slot back", func() bool {
+		used, _ := h.svc.slots.usage()
+		return used == 0
+	})
+	if started := h.engine.startedNames(); len(started) != 0 {
+		t.Fatalf("runners started = %v", started)
+	}
+	if names := h.svc.runners.names(); len(names) != 0 {
+		t.Fatalf("runners = %v", names)
+	}
+	if status := h.status(); len(status.Events) == 0 || status.Events[0].Kind != "error" {
+		t.Fatalf("events = %+v", status.Events)
 	}
 }
 

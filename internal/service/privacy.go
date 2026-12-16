@@ -60,7 +60,7 @@ func (s *Service) requirePrivate(ctx context.Context, repository string) error {
 func (s *Service) disableNonPrivate(ctx context.Context, repository string) {
 	s.enrollment.Lock()
 	defer s.enrollment.Unlock()
-	s.stopSession(repository)
+	s.abandon(s.stopSession(repository))
 	record, found, err := s.state.Repository(ctx, repository)
 	if err != nil {
 		s.recordEvent(state.EventError, repository, fmt.Sprintf("could not disable %s, found public: %v", repository, err))
@@ -86,7 +86,7 @@ func (s *Service) retryAsDrain(ctx context.Context, record state.Repository) {
 		s.logger.Error("could not mark a public repository draining", "repository", record.FullName, "error", err)
 		return
 	}
-	if err := s.startSession(record, nil); err != nil {
+	if err := s.startSession(record, nil, nil); err != nil {
 		s.logger.Warn("could not reopen a public repository's session", "repository", record.FullName, "error", err)
 	}
 }

@@ -27,6 +27,9 @@ type sessionLoop struct {
 	stats     *scaleset.RunnerScaleSetStatistic
 
 	pending pendingOffers
+	// toStart is touched only by the loop's goroutine, and by whoever stopped
+	// the loop once it is done.
+	toStart []queuedRunner
 }
 
 type sessionView struct {
@@ -113,6 +116,13 @@ func (s *sessions) has(repository string) bool {
 	return s.loops[repository] != nil
 }
 
+func (s *sessions) hasPendingOffers(repository string) bool {
+	s.mu.Lock()
+	loop := s.loops[repository]
+	s.mu.Unlock()
+	return loop != nil && loop.pending.size() > 0
+}
+
 func (s *sessions) stats(repository string) *scaleset.RunnerScaleSetStatistic {
 	s.mu.Lock()
 	loop := s.loops[repository]
@@ -141,8 +151,9 @@ func (s *sessions) views() []sessionView {
 	return views
 }
 
-// stopAll stops every loop for good: no loop starts after it.
-func (s *sessions) stopAll() {
+// stopAll stops every loop for good, so no loop starts after it, and returns
+// the stopped loops.
+func (s *sessions) stopAll() map[string]*sessionLoop {
 	s.mu.Lock()
 	s.closed = true
 	loops := s.loops
@@ -154,4 +165,5 @@ func (s *sessions) stopAll() {
 	for _, loop := range loops {
 		<-loop.done
 	}
+	return loops
 }

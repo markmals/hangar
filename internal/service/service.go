@@ -224,7 +224,7 @@ func (s *Service) startSessions(ctx context.Context) error {
 		if s.sessions.has(record.FullName) {
 			continue
 		}
-		if err := s.startSession(record, nil); err != nil {
+		if err := s.startSession(record, nil, nil); err != nil {
 			return err
 		}
 	}
@@ -234,7 +234,9 @@ func (s *Service) startSessions(ctx context.Context) error {
 func (s *Service) shutDown() {
 	s.slots.stop()
 	s.stopBase()
-	s.sessions.stopAll()
+	for _, loop := range s.sessions.stopAll() {
+		s.abandon(loop)
+	}
 	s.background.Wait()
 	if s.runners.waitEmpty(s.config.Service.StopGrace) {
 		return

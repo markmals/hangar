@@ -87,7 +87,7 @@ func (s *Service) disable(ctx context.Context, full string, who actor.Actor, dry
 
 // forget drops the record of a repository whose scale set is already gone.
 func (s *Service) forget(ctx context.Context, full string) error {
-	s.stopSession(full)
+	s.abandon(s.stopSession(full))
 	return s.state.DeleteRepository(ctx, full)
 }
 
