@@ -27,7 +27,7 @@ Tangerine (Ubuntu, x64, Docker) runs the Linux jobs of Mark's enrolled private r
 
 - **Private repositories only** — Hangar refuses to serve a public repository. A self-hosted runner on a public repository runs any fork's pull request on Mark's hardware, and public repositories already get GitHub's hosted runners free.
 - **The hosted runner stays the fallback** — Workflows name hangar's runner through a repository variable with GitHub's label as the default, so taking a repository out, or a machine going down, sends its jobs back to GitHub instead of leaving them queued.
-- **GitHub schedules, hangar provisions** — GitHub's scale set service decides which job goes where. Hangar tells it how many runners a machine can start, and starts them. No webhooks, no inbound ports.
+- **GitHub schedules, hangar provisions** — GitHub's scale set service decides which job goes where. Hangar tells it how many runners a machine can start, and starts them. GitHub needs no inbound path: no webhooks, nothing exposed to the internet.
 - **Agent-first** — Every operation follows the agent-first CLI contract in `.agents/skills/designing-agent-first-clis`: discovery commands, JSON results, structured errors, dry runs and read-back.
 - **Clean runners before warm caches** — Speed comes after isolation. Any cache that outlives a job is an explicit, per-repository choice, and release jobs restore none.
 
@@ -48,6 +48,7 @@ Tangerine (Ubuntu, x64, Docker) runs the Linux jobs of Mark's enrolled private r
 
 ## Revision history
 
-| Date       | Change               | Related proposal |
-| ---------- | -------------------- | ---------------- |
-| 2026-12-16 | Created this vision. | N/A              |
+| Date       | Change                                                                    | Related proposal |
+| ---------- | ------------------------------------------------------------------------- | ---------------- |
+| 2026-12-16 | Created this vision.                                                      | N/A              |
+| 2026-12-16 | GitHub needs no inbound path, rather than hangar opening no ports at all. | proposal.0001    |
