@@ -1,0 +1,64 @@
+# The .deb that installs hangar on a Linux host (`mise run package`). Installing it is the whole
+# install; guides/setting-up-a-host.md covers the App key and IDs a fresh install still needs.
+# Paths are relative to the repository root, where the task runs nfpm.
+name: hangar
+arch: amd64
+platform: linux
+version: ${VERSION}
+version_schema: semver
+section: admin
+priority: optional
+maintainer: Mark Malstrom <mark@malstrom.me>
+description: |-
+    Runs the GitHub Actions jobs of private repositories in single-use Docker containers.
+    The hangar service takes jobs from GitHub's runner scale sets and starts one container per
+    job on a network that reaches the internet and nothing else. The hangar command drives it
+    locally or from another machine over SSH.
+homepage: https://github.com/markmals/hangar
+# No license while the repository is private (AGENTS.md).
+
+depends:
+    - docker-ce | docker.io
+    - nftables
+    # systemd-sysusers, and LoadCredential= in the unit.
+    - systemd (>= 247)
+
+contents:
+    - src: build/linux-amd64/hangar
+      dst: /usr/bin/hangar
+      file_info:
+          mode: 0755
+    - src: deploy/systemd/hangar.service
+      dst: /usr/lib/systemd/system/hangar.service
+      file_info:
+          mode: 0644
+    - src: deploy/systemd/hangar-firewall.service
+      dst: /usr/lib/systemd/system/hangar-firewall.service
+      file_info:
+          mode: 0644
+    - src: deploy/sysusers/hangar.conf
+      dst: /usr/lib/sysusers.d/hangar.conf
+      file_info:
+          mode: 0644
+    - src: deploy/nftables/hangar.nft
+      dst: /usr/lib/hangar/firewall.nft
+      file_info:
+          mode: 0644
+    # Holds no secret: the App's key is a systemd credential in /etc/hangar/credentials.
+    - src: deploy/config.toml
+      dst: /etc/hangar/config.toml
+      type: config|noreplace
+      file_info:
+          mode: 0644
+    # Only root reads it; systemd hands the key to the service alone.
+    - dst: /etc/hangar/credentials
+      type: dir
+      file_info:
+          mode: 0700
+          owner: root
+          group: root
+
+scripts:
+    postinstall: deploy/package/postinstall.sh
+    preremove: deploy/package/preremove.sh
+    postremove: deploy/package/postremove.sh

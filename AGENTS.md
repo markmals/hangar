@@ -17,16 +17,33 @@ Harnesses without a Workbench plugin declaration, such as Codex, Cursor, or GitH
 
 ## Purpose and layout
 
-`hangar` runs the GitHub Actions jobs of Mark's private repositories on Mark's own machines, starting with tangerine, an always-on Ubuntu x64 host on Mark's tailnet; [`VISION.md`](VISION.md) says why. It is an agent-first command-line tool and a service: an unfamiliar agent discovers, inspects, previews, runs and verifies every operation from the installed binary.
+`hangar` runs the GitHub Actions jobs of Mark's private repositories on Mark's own machines, starting with tangerine, an always-on Ubuntu x64 host on Mark's tailnet; [`VISION.md`](VISION.md) says why. It is an agent-first command-line tool and a service: an unfamiliar agent discovers, inspects, previews, runs and verifies every operation from the installed binary. `.agents/skills/designing-agent-first-clis` is the CLI contract; read it before designing or changing a command.
 
-Nothing is implemented yet: [proposal 0001](proposals/) defines the first version. `.agents/skills/designing-agent-first-clis` is the CLI contract; read it before designing or changing a command.
+One Go binary is both. `hangar service run` (systemd, user `hangar`) holds one scale set session per enrolled repository, shares the pool's job slots among them, and starts one container per acquired job. Every other command is a thin client of the service's API, over the local Unix socket or, from another machine, through the service's own Wish SSH server. Go was chosen for GitHub's scale set client: [decision 0001](decisions/0001-go-core-and-swift-engines.md).
+
+Where things live, and who owns each fact:
+
+- `openapi.yaml`: the service API, the contract between a machine's command and a host's service. `mise run generate` turns it into `internal/api/api.gen.go` (gitignored); `mise run api:compat` fails on a change that could break an older client.
+- `internal/registry`: every command declared once (arguments, flags, effects, errors, examples, result schema). The command tree, help, `schema`, `cli search` and `docs/cli.md` derive from it; `mise run docs:cli` regenerates `docs/cli.md`.
+- `deploy/config.toml`: the service configuration reference, installed as `/etc/hangar/config.toml`.
+- `internal/service`, `internal/state`: scale set sessions, capacity, the privacy re-check, runners, enrollment, and the SQLite state. `internal/github`: the REST and scale set adapters. `internal/engine`: the engine interface; `internal/engine/docker`: the one engine. `internal/sshserver`, `internal/listen`, `internal/transport`, `internal/hosts`: how commands reach a service. `internal/cli`: the command's handlers. `internal/serve`: wiring for `service run`.
+- `deploy/`: the runner image's Dockerfile, the nftables rules, the systemd units, the sysusers entry, the nfpm package, the GitHub App manifest and the preview instance.
+- `guides/`: [setting up a host](guides/setting-up-a-host.md) and [enrolling a repository](guides/enrolling-a-repository.md).
 
 ## Commands
 
-Only the task interface (`mise run setup`, `check`, `fmt`, `status`, `validate`) exists so far.
+- `mise run setup`, `check`, `fmt`, `status`, `validate`: the Workbench task interface. `check` generates the API, runs hk (gofmt, go vet, dprint, actionlint), validates the records, runs `go test ./...` and checks API compatibility.
+- `mise run test -- <packages>`: the Go suite or part of it. Tests that need a Docker daemon skip themselves, and say so, where none answers; on a Mac, `colima start` provides one.
+- `mise run build`: `build/linux-amd64/hangar` and `build/darwin-arm64/hangar`. `mise run package`: the `.deb` and the release archives in `build/`.
+- `mise run deploy -- tangerine`: install the built `.deb` on a host over SSH and restart the service.
+- `mise run release`: Knope's release, run by `release.yml` after the release pull request merges.
 
 ## Platform rules and preview
 
 - Never enroll or serve a public repository: a self-hosted runner on a public repository runs any fork's pull request on Mark's hardware.
 - Never put a GitHub credential in a command argument, a plan, a log line or a result.
+- Every job runs in its own container, removed when the job ends, on the `hangar-runners` network, which reaches the internet and nothing else: never mount a host path, a volume or the Docker socket into a runner, and never share anything between jobs.
+- Keys reach a service over SSH only after `hangar keys add` on the host itself; never add a way for a key to authorize another.
 - License only once public. While the repository is private it carries no license: no `LICENSE` file and no license metadata. The change that makes it public copies `.agents/templates/LICENSE` to `LICENSE` with the year in its copyright line, adds MIT to whatever package metadata the release flow reads, and adds a `## License` section to `README.md` reading `MIT. See [LICENSE](LICENSE).` The License job in `.github/workflows/workbench.yml` fails a pull request that gets either side wrong. Never use another license.
+
+To exercise a change the way a human reviews it, install the pull request's build on tangerine as a second instance beside production: `mise run preview:install -- tangerine` installs the `.deb` and starts `hangar-preview` (the first install stops and says so until the App's key is at `/etc/hangar-preview/credentials/github-app-key` and its IDs are in `/etc/hangar-preview/config.toml`), with pool label `tangerine-preview`, one job slot, its own socket (`/run/hangar-preview/hangar.sock`, used by the `hangar-preview` wrapper on the host), its own state, and SSH on port 2223. Authorize a key with `hangar-preview keys add` on tangerine, record the preview on the Mac with `hangar hosts add tangerine-preview --address tangerine --port 2223`, enroll the private scratch repository `markmals/hangar-sandbox`, push to it, and watch `hangar jobs list --host tangerine-preview`. `mise run preview:remove -- tangerine` removes the instance; take the sandbox out first so its scale set goes too, and forget the host with `hangar hosts remove tangerine-preview`.

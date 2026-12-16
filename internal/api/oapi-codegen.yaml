@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/oapi-codegen/oapi-codegen/HEAD/configuration-schema.json
+#
+# Generates the service's API from openapi.yaml into package `api` (`mise run generate`):
+#
+#   models           — the request and response schemas
+#   std-http-server  — routing on net/http's ServeMux
+#   strict-server    — a typed StrictServerInterface; a handler that strays from the contract does
+#                      not compile
+#   client           — the typed client every command but discovery uses, over the local socket or
+#                      a host's SSH session
+package: api
+output: internal/api/api.gen.go
+generate:
+    models: true
+    std-http-server: true
+    strict-server: true
+    client: true
+output-options:
+    nullable-type: false

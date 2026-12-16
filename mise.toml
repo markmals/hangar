@@ -21,6 +21,16 @@ gh = "2.103.2"
 actionlint = "1.7.12"
 dprint = "0.64.3"
 worktrunk = "0.81.0" # provides `wt`
+# The scale set client (github.com/actions/scaleset v0.5.0) needs Go 1.27.3 or newer.
+go = "1.27.5"
+# oasdiff fails the gate on any openapi.yaml change that could break an older client.
+"github:oasdiff/oasdiff" = "1.45.0"
+# nfpm builds the .deb that installs hangar on a Linux host.
+nfpm = "2.49.2"
+# Knope's release tags carry a `knope/v` prefix.
+"github:knope-dev/knope" = { version = "0.24.0", version_prefix = "knope/v" }
+# Varlock loads .env.schema for the tasks that need a credential (`varlock run -- …`).
+"github:dmno-dev/varlock" = "1.25.0"
 
 [hooks]
 postinstall = 'ln -sfn "$(mise where github:markmals/workbench)" "{{config_root}}/.workbench"'
@@ -44,11 +54,13 @@ run = [
 ]
 
 [tasks.check]
-description = "The single blocking gate: formatting, workflows, records"
+description = "The single blocking gate: formatting, vet, workflows, records, tests, API compatibility"
 alias = "c"
+depends = ["generate"]
 # `hk check --all` runs every step in hk.pkl: whitespace, newlines, merge conflicts, actionlint,
-# and dprint.
-run = ["hk check --all", "mise run validate"]
+# dprint, gofmt and go vet. The Go suite runs in seconds; tests that need a Docker daemon skip
+# themselves where none answers, and say so.
+run = ["hk check --all", "mise run validate", "go test ./...", "mise run api:compat"]
 
 [tasks.fmt]
 alias = "f"
@@ -79,3 +91,122 @@ run = "workbench beads close --output text"
 [tasks.doctor]
 description = "Check whether this machine and its agent shells are ready for this Workbench project"
 run = "workbench project doctor --output text"
+
+# ── hangar ───────────────────────────────────────────────────────────────────
+
+[tasks.generate]
+description = "Generate the API server and client from openapi.yaml (oapi-codegen)"
+sources = ["openapi.yaml", "internal/api/oapi-codegen.yaml", "go.mod"]
+outputs = ["internal/api/api.gen.go"]
+run = "go tool oapi-codegen -config internal/api/oapi-codegen.yaml openapi.yaml"
+
+[tasks.vet]
+description = "go vet every package (needs the generated API)"
+depends = ["generate"]
+run = "go vet ./..."
+
+[tasks.test]
+alias = "t"
+description = "Run the Go suite; `mise run test -- ./internal/cli/...` narrows it"
+depends = ["generate"]
+usage = 'arg "[packages]" help="Packages to test" var=#true default="./..."'
+run = "go test ${usage_packages:-./...}"
+
+[tasks."docs:cli"]
+description = "Regenerate docs/cli.md from the command registry"
+depends = ["generate"]
+run = "go run ./internal/registry/cmd/clireference > docs/cli.md"
+
+[tasks."api:compat"]
+description = "Fail when openapi.yaml changed in a way that could break an older client"
+# The base is the document on the default branch. Until it has one there is nothing to break.
+run = '''
+base=$(git merge-base HEAD origin/main 2>/dev/null || true)
+if [ -z "$base" ] || ! git cat-file -e "$base:openapi.yaml" 2>/dev/null; then
+    echo "api:compat: no openapi.yaml on the default branch yet; nothing to compare"
+    exit 0
+fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+git show "$base:openapi.yaml" > "$tmp/base.yaml"
+oasdiff breaking "$tmp/base.yaml" openapi.yaml --fail-on ERR
+'''
+
+[tasks.build]
+alias = "b"
+description = "Build hangar for linux-amd64 and darwin-arm64 into build/"
+depends = ["generate"]
+# CGO_ENABLED=0: one static executable (the SQLite driver is pure Go), so the .deb runs on any
+# glibc and the Mac build needs no SDK.
+run = '''
+version=$(sed -n 's/^var Version = "\(.*\)"$/\1/p' internal/buildinfo/version.go)
+commit=$(git rev-parse --short=12 HEAD)
+ldflags="-s -w -X github.com/markmals/hangar/internal/buildinfo.Commit=$commit"
+mkdir -p build
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$ldflags" -o build/linux-amd64/hangar ./cmd/hangar
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="$ldflags" -o build/darwin-arm64/hangar ./cmd/hangar
+echo "built hangar $version ($commit)"
+'''
+
+[tasks.package]
+description = "Package build/ into the .deb and the release archives"
+depends = ["build"]
+# Removing older packages first leaves exactly this version's three files for the release to
+# upload (knope.toml's `assets` glob).
+run = '''
+version=$(sed -n 's/^var Version = "\(.*\)"$/\1/p' internal/buildinfo/version.go)
+rm -f build/hangar_*.deb build/hangar-*.tar.gz
+VERSION="$version" nfpm package --config deploy/nfpm.yaml --packager deb --target "build/hangar_${version}_amd64.deb"
+tar -C build/linux-amd64 -czf "build/hangar-${version}-linux-amd64.tar.gz" hangar
+tar -C build/darwin-arm64 -czf "build/hangar-${version}-darwin-arm64.tar.gz" hangar
+ls -1 build/*.deb build/*.tar.gz
+'''
+
+[tasks.deploy]
+description = "Install the built .deb on a host over SSH and restart the service: `mise run deploy -- tangerine`"
+depends = ["package"]
+usage = 'arg "[host]" help="SSH destination" default="tangerine"'
+# `--reinstall`: builds between releases share a version, and apt skips a version it has. The
+# service creates its socket a moment after systemd starts it, so the status check waits for it.
+run = '''
+version=$(sed -n 's/^var Version = "\(.*\)"$/\1/p' internal/buildinfo/version.go)
+deb="hangar_${version}_amd64.deb"
+host="${usage_host}"
+dir=$(ssh "$host" mktemp -d)
+scp "build/$deb" "$host:$dir/"
+ssh -t "$host" "sudo sh -c 'apt-get install --yes --reinstall --allow-downgrades $dir/$deb && systemctl restart hangar.service'; status=\$?; rm -rf $dir; exit \$status"
+ssh "$host" 'for _ in $(seq 30); do [ -S /run/hangar/hangar.sock ] && break; sleep 1; done; hangar service status'
+'''
+
+[tasks.release]
+description = "Tag the release and publish it on GitHub with its packages (release.yml runs this after the release pull request merges)"
+depends = ["package"]
+# `knope release` reads GITHUB_TOKEN; Varlock checks it against .env.schema and redacts it.
+# `--filter` loads that item alone.
+run = "varlock run --filter GITHUB_TOKEN -- knope release --verbose"
+
+# ── The preview: a pull request's build on a host beside its own service ─────
+
+[tasks."preview:install"]
+description = "Install this build on a host as the preview instance hangar-preview (pool tangerine-preview, SSH :2223): `mise run preview:install -- tangerine`"
+depends = ["package"]
+usage = 'arg "<host>" help="SSH destination of the host"'
+# deploy/preview/install.sh does the work on the host, as root, from the files copied beside it.
+run = '''
+version=$(sed -n 's/^var Version = "\(.*\)"$/\1/p' internal/buildinfo/version.go)
+host="${usage_host}"
+dir=$(ssh "$host" mktemp -d)
+scp "build/hangar_${version}_amd64.deb" deploy/preview/install.sh deploy/preview/hangar-preview.service deploy/preview/config.toml deploy/preview/hangar-preview "$host:$dir/"
+ssh -t "$host" "sudo sh $dir/install.sh; status=\$?; rm -rf $dir; exit \$status"
+'''
+
+[tasks."preview:remove"]
+description = "Remove the preview instance from a host, first disabling every repository it enrolled: `mise run preview:remove -- tangerine`"
+usage = 'arg "<host>" help="SSH destination of the host"'
+run = '''
+host="${usage_host}"
+dir=$(ssh "$host" mktemp -d)
+scp deploy/preview/remove.sh "$host:$dir/"
+ssh -t "$host" "sudo sh $dir/remove.sh; status=\$?; rm -rf $dir; exit \$status"
+echo "If this Mac recorded the preview as a host, forget it too: hangar hosts remove ${host}-preview"
+'''

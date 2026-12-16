@@ -1,0 +1,18 @@
+
+  Enroll repositories in the pool and take them out
+
+  USAGE
+
+    hangar repos [command] [--flags]
+
+  COMMANDS
+
+    list [--flags]                  Every repository the GitHub App can see, and whether its workflows can use the pool
+    get <owner/repo> [--flags]      One repository's enrollment, scale set and jobs
+    enable <owner/repo> [--flags]   Enroll a private repository in the pool
+    disable <owner/repo> [--flags]  Take a repository out of the pool
+
+  FLAGS
+
+    -h --help                       Help for repos
+    --output                        Result format. JSON whatever the terminal; `text` is for people and its layout is not a contract. One of json, text. (json)

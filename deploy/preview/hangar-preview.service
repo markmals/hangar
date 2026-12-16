@@ -1,0 +1,58 @@
+# The preview instance of a pull request's build (`mise run preview:install`, AGENTS.md): the same
+# binary as hangar.service with its own configuration, socket, state, App key and pool label, so it
+# never takes production jobs. Kept in step with deploy/systemd/hangar.service.
+[Unit]
+Description=hangar preview: a pull request's build serving the tangerine-preview pool
+Documentation=https://github.com/markmals/hangar
+Requires=docker.service hangar-firewall.service
+After=docker.service hangar-firewall.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=hangar
+Group=hangar
+SupplementaryGroups=docker
+ExecStart=/usr/bin/hangar service run --config /etc/hangar-preview/config.toml
+Restart=on-failure
+RestartSec=10s
+# Above the configuration's stop_grace (10m by default), so running jobs finish before systemd
+# kills the service.
+TimeoutStopSec=11min
+
+RuntimeDirectory=hangar-preview
+RuntimeDirectoryMode=0750
+StateDirectory=hangar-preview
+StateDirectoryMode=0700
+UMask=0007
+LoadCredential=github-app-key:/etc/hangar-preview/credentials/github-app-key
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

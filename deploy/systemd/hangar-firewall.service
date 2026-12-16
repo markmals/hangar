@@ -1,0 +1,23 @@
+[Unit]
+Description=hangar: keep the runner network off the LAN, the tailnet and this host (nftables)
+Documentation=https://github.com/markmals/hangar
+# The rules must exist before any runner starts.
+Before=hangar.service
+# nftables.service, when enabled, loads /etc/nftables.conf, which usually begins with
+# `flush ruleset`: load after it, and reload when it restarts. Stopping it flushes every table,
+# so this unit, and hangar.service with it, stops too.
+After=nftables.service
+PartOf=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The rules file replaces the whole `inet hangar` table in one transaction, so loading it again
+# applies an upgraded file without a moment unprotected.
+ExecStart=/usr/sbin/nft -f /usr/lib/hangar/firewall.nft
+ExecReload=/usr/sbin/nft -f /usr/lib/hangar/firewall.nft
+# `-`: a flush of the whole ruleset may have removed the table already.
+ExecStop=-/usr/sbin/nft delete table inet hangar
+
+[Install]
+WantedBy=multi-user.target

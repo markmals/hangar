@@ -1,0 +1,50 @@
+# hangar's service configuration: /etc/hangar/config.toml, a conffile of the .deb.
+# `hangar service run` reads it at startup; restart the service after editing it
+# (`sudo systemctl restart hangar`). Every key shown with its value is the default.
+
+# The GitHub App hangar acts as (deploy/github-app.json, guides/setting-up-a-host.md).
+[github]
+# The App's client ID, from its settings page. Required.
+app_client_id = ""
+# The ID of the App's installation on the account, from the installation's settings URL. Required.
+installation_id = 0
+# The account whose repositories hangar may enroll.
+owner = "markmals"
+# The App's private key (PEM). Empty means the systemd credential `github-app-key`, which the unit
+# loads from /etc/hangar/credentials/github-app-key into $CREDENTIALS_DIRECTORY.
+private_key_file = ""
+
+# Where the service keeps its socket and state.
+[service]
+# The Unix socket every local command talks to; only the `hangar` group can open it.
+socket = "/run/hangar/hangar.sock"
+# The state database and the SSH host key live here.
+state_dir = "/var/lib/hangar"
+# How long a stopping service lets running jobs finish before removing their runners. Keep it
+# below the unit's TimeoutStopSec.
+stop_grace = "10m"
+
+# The SSH server that carries hangar's API, and nothing else, to other machines.
+[ssh]
+listen = ":2222"
+
+# The one pool of job slots every enrolled repository shares.
+[pool]
+# The scale set name, and the `runs-on` label workflows reach the pool by.
+label = "tangerine"
+# The repository variable enrollment sets to the label.
+variable = "LINUX_RUNNER"
+# How runners run. This build has one engine, `docker`.
+engine = "docker"
+# The most jobs running at once, across every enrolled repository.
+slots = 2
+# Each job's limits. Memory takes a unit: KiB, MiB or GiB.
+memory = "6GiB"
+cpus = 10
+processes = 4096
+# A runner still running after this is removed; GitHub's hosted limit is 6 hours.
+job_timeout = "6h"
+# The repository name of the runner image hangar builds (`hangar image build`).
+image = "hangar-runner"
+# The runner network: internet only, never the LAN, the tailnet or this host.
+network = "hangar-runners"

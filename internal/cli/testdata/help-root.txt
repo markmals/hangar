@@ -1,0 +1,43 @@
+
+  hangar runs the GitHub Actions jobs of private repositories on your own machines,
+  one single-use runner per job.
+
+  Every command prints JSON on stdout, whatever the terminal, and a failure as one
+  JSON error on stderr. Every command that changes something previews with --dry-run.
+
+  USAGE
+
+    hangar [command] [--flags]
+
+  EXAMPLES
+
+    # Rank the commands that fit a task
+    hangar cli search "run a repository's jobs on tangerine"
+    # One command's complete contract: arguments, flags, effects, errors, result schema
+    hangar schema repos enable
+    # Search the shipped guides, policies, decisions and reference
+    hangar docs search "workflow variable"
+    # The known hosts, which one a command would use, and whether each answers
+    hangar context show
+    # This build's version
+    hangar --version
+
+  COMMANDS
+
+    cli [command] [--flags]      Find the command for a task
+    schema <command>...          Print one command's complete contract
+    docs [command] [--flags]     Search and read hangar's shipped documentation
+    context [command] [--flags]  The hosts this machine knows and which one a command would use
+    hosts [command]              Record, list and forget the hosts this machine drives over SSH
+    keys [command]               The SSH keys allowed to reach this host's service
+    repos [command]              Enroll repositories in the pool and take them out
+    jobs [command]               Running and recent jobs
+    service [command]            Run the service and read its status
+    host [command]               Check the host a service runs on
+    image [command]              The runner image jobs start from
+
+  FLAGS
+
+    -h --help                    Help for hangar
+    --output                     Result format. JSON whatever the terminal; `text` is for people and its layout is not a contract. One of json, text. (json)
+    --version                    Print this build's version, commit and API version.
