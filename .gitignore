@@ -40,4 +40,4 @@ hk.local.pkl
 build/
 
 # rapid's records of failing property tests: local reproduction aids, never committed.
-testdata/rapid/
+**/testdata/rapid/
