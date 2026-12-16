@@ -199,6 +199,30 @@ func TestJobsWithoutRequestIDsEachKeepTheirOwnHistory(t *testing.T) {
 	h.slotsSettled()
 }
 
+// GitHub delivers a job's started message late, often with its completion, so
+// its own times say when the job ran.
+func TestAJobsTimesComeFromGitHubWhenItGivesThem(t *testing.T) {
+	h := newTestHarness(t)
+	h.start()
+	h.enable("markmals/ref", orion)
+	h.deliver("markmals/ref", withoutRequestIDs(assignment("markmals/ref", 1, 1)))
+	runner := h.waitLive("markmals/ref", 1)[0]
+
+	h.clock.Advance(5 * time.Minute)
+	ran := started("markmals/ref", 1, runner)
+	ran.JobStartedMessages[0].RunnerAssignTime = t0.Add(10 * time.Second)
+	done := completed("markmals/ref", 1, runner, "succeeded")
+	done.JobCompletedMessages[0].FinishTime = t0.Add(55 * time.Second)
+	ran.JobCompletedMessages = done.JobCompletedMessages
+	h.deliver("markmals/ref", withoutRequestIDs(withStats(ran, 0, 0)))
+
+	job, found := h.job("markmals/ref", 1)
+	if !found || !job.StartedAt.Equal(t0.Add(10*time.Second)) || !job.FinishedAt.Equal(t0.Add(55*time.Second)) {
+		t.Fatalf("job = %+v, %v; want started %v and finished %v, GitHub's times", job, found, t0.Add(10*time.Second), t0.Add(55*time.Second))
+	}
+	h.slotsSettled()
+}
+
 func TestAnOfferWithoutARequestIDIsNotAcquired(t *testing.T) {
 	h := newTestHarness(t)
 	h.start()

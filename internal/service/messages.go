@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/actions/scaleset"
 
@@ -210,14 +211,24 @@ func (s *Service) jobStarted(ctx context.Context, repository string, message *sc
 		return err
 	}
 	container := s.runners.markJobStarted(message.RunnerName)
-	return s.state.StartJob(ctx, repository, message.JobID, message.RunnerName, container, s.now())
+	return s.state.StartJob(ctx, repository, message.JobID, message.RunnerName, container, s.orNow(message.RunnerAssignTime))
+}
+
+// orNow is GitHub's time for a job event when the message carries one: a
+// started message often arrives with the job's completion, long after the
+// job began.
+func (s *Service) orNow(at time.Time) time.Time {
+	if at.IsZero() {
+		return s.now()
+	}
+	return at
 }
 
 func (s *Service) jobCompleted(ctx context.Context, repository string, message *scaleset.JobCompleted) error {
 	if err := s.recordJob(ctx, repository, message.JobMessageBase); err != nil {
 		return err
 	}
-	if err := s.state.FinishJob(ctx, repository, message.JobID, message.Result, s.now()); err != nil {
+	if err := s.state.FinishJob(ctx, repository, message.JobID, message.Result, s.orNow(message.FinishTime)); err != nil {
 		return err
 	}
 	if s.runners.has(message.RunnerName) {
