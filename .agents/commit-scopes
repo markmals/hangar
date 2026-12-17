@@ -7,3 +7,6 @@
 #
 # Add product scopes below as the project grows. Prefer the narrowest scope that accurately
 # describes the change.
+
+# The runner image, firewall, systemd units and package in deploy/.
+deploy
