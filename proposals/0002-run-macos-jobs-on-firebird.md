@@ -3,7 +3,7 @@ id: proposal.0002
 title: Run macOS Jobs on Firebird
 authors: [markmals]
 status: draft
-pull-request: ""
+pull-request: https://github.com/markmals/hangar/pull/8
 issues: []
 supersedes: []
 ---
