@@ -5,8 +5,9 @@
 # on a host is a separate, explicitly authorized step (`mise run deploy`).
 #
 # Credentials: `knope release` uses the workflow's built-in GITHUB_TOKEN, with `contents: write`
-# on the release job only. Like CI, every job runs on the hangar pool while this repository is
-# enrolled and on GitHub's runners otherwise, and restores no cache.
+# on the release job only, and that job alone reads APT_SIGNING_KEY to sign the apt index. Like
+# CI, the jobs read LINUX_RUNNER; hangar serves only private repositories, so for this public one
+# it is unset and they run on GitHub's runners. No job restores a cache.
 
 name: Release
 
@@ -72,3 +73,4 @@ jobs:
             - run: mise run release
               env:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}

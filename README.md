@@ -14,3 +14,7 @@ mise run setup            # Beads, git hooks
 mise run check            # the gate CI runs: formatting, vet, records, tests, API compatibility
 mise run build            # build/linux-amd64/hangar and build/darwin-arm64/hangar
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -15,7 +15,7 @@ description: |-
     job on a network that reaches the internet and nothing else. The hangar command drives it
     locally or from another machine over SSH.
 homepage: https://github.com/markmals/hangar
-# No license while the repository is private (AGENTS.md).
+license: MIT
 
 depends:
     - docker-ce | docker.io

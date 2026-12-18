@@ -38,14 +38,16 @@ Note the client ID. GitHub returns this key only once: if it is lost, open the A
 
 ### 2. Install the package on the host
 
-Download the release's `.deb` on the host and install it; this needs root once:
+Every release is also an apt repository, signed with the key in [`deploy/apt/hangar.asc`](../deploy/apt/hangar.asc), whose fingerprint is `DE9E 865D 6DF5 FEC8 03C3 543A 1BBA 8C42 5701 4B8F`. Add it on the host and install the package; this needs root:
 
 ```sh
-gh release download --repo markmals/hangar --pattern 'hangar_*_amd64.deb'
-sudo apt install ./hangar_*_amd64.deb
+sudo curl -fsSL -o /etc/apt/keyrings/hangar.asc https://raw.githubusercontent.com/markmals/hangar/main/deploy/apt/hangar.asc
+printf 'Types: deb\nURIs: https://github.com/markmals/hangar/releases/latest/download/\nSuites: ./\nSigned-By: /etc/apt/keyrings/hangar.asc\n' | sudo tee /etc/apt/sources.list.d/hangar.sources
+sudo apt update
+sudo apt install hangar
 ```
 
-The package installs `/usr/bin/hangar`, creates the `hangar` user and group (with `hangar` in `docker`), loads the runner firewall (`hangar-firewall.service`), and enables `hangar.service` without starting it.
+The repository always offers the latest release, so `sudo apt upgrade` installs each new one. The package installs `/usr/bin/hangar`, creates the `hangar` user and group (with `hangar` in `docker`), loads the runner firewall (`hangar-firewall.service`), and enables `hangar.service` without starting it.
 
 ### 3. Configure and start the service
 
@@ -145,5 +147,5 @@ hangar hosts add tangerine --address tangerine --fingerprint SHA256:7q1sTj0P3zZ0
 - **The command reaches the host through the system `ssh`** as user `hangar` on port 2222, so `~/.ssh/config` supplies the address's host name, identity and agent. Nothing prompts: an agent that asks for Touch ID fails instead of hanging, so give agents a key of their own that loads without it.
 - **Network.** The host's port 2222 must be reachable from the LAN or the tailnet. Nothing of hangar's is exposed to the internet.
 - **The firewall.** If `host check` reports `firewall` failing, `sudo systemctl reload hangar-firewall` reloads the rules; the service refuses nothing on its own, so fix it before enrolling repositories.
-- **Upgrading** is installing a newer `.deb` the same way; the service restarts, running jobs get the configured stop grace (10 minutes) to finish, and queued jobs wait for it.
-- **Removing hangar.** Take each repository out (`hangar repos disable <owner/repo> --wait`), then `sudo apt remove hangar`, then delete the App in GitHub's settings.
+- **Upgrading** is `sudo apt upgrade` once a release is out; the service restarts, running jobs get the configured stop grace (10 minutes) to finish, and queued jobs wait for it.
+- **Removing hangar.** Take each repository out (`hangar repos disable <owner/repo> --wait`), then `sudo apt remove hangar`, delete `/etc/apt/sources.list.d/hangar.sources` and `/etc/apt/keyrings/hangar.asc`, and delete the App in GitHub's settings.
