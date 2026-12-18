@@ -19,8 +19,7 @@ jobs:
     prepare-release:
         # The merge of the release pull request itself has nothing left to prepare.
         if: "!startsWith(github.event.head_commit.message, 'release: prepare')"
-        # Release jobs stay on GitHub's runners, never on a host hangar serves.
-        runs-on: ubuntu-latest
+        runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
         # Pushes the `release` branch and opens its pull request with the built-in GITHUB_TOKEN;
         # no stored secret is involved. Runs only for pushes to main, never pull-request code.
         permissions:

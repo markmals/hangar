@@ -36,7 +36,6 @@ Tangerine (Ubuntu, x64, Docker) runs the Linux jobs of Mark's enrolled private r
 - macOS jobs on a Mac, one virtual machine per job.
 - Build caches that persist between a repository's CI jobs.
 - Linux arm64 jobs in virtual machines on Apple silicon.
-- Release and other credentialed jobs on Mark's machines, which today stay on GitHub-hosted runners.
 
 ## Non-goals
 

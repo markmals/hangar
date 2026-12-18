@@ -5,8 +5,8 @@
 # on a host is a separate, explicitly authorized step (`mise run deploy`).
 #
 # Credentials: `knope release` uses the workflow's built-in GITHUB_TOKEN, with `contents: write`
-# on the release job only. Every job runs on GitHub's runners, never on a host hangar serves, and
-# restores no cache.
+# on the release job only. Like CI, every job runs on the hangar pool while this repository is
+# enrolled and on GitHub's runners otherwise, and restores no cache.
 
 name: Release
 
@@ -30,7 +30,7 @@ jobs:
             github.head_ref == 'release'
             && github.event.pull_request.merged == true
             && github.event.pull_request.head.repo.full_name == github.repository
-        runs-on: ubuntu-latest
+        runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
         permissions: {}
         steps:
             - run: echo "Knope's release pull request from this repository was merged."
@@ -39,7 +39,7 @@ jobs:
     check:
         name: Check
         needs: authorize
-        runs-on: ubuntu-latest
+        runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
         permissions:
             contents: read
         steps:
@@ -57,7 +57,7 @@ jobs:
     release:
         name: Publish the GitHub release
         needs: check
-        runs-on: ubuntu-latest
+        runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
         permissions:
             contents: write
         steps:
