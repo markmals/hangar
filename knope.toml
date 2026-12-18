@@ -11,11 +11,11 @@ versioned_files = [
     { path = "internal/buildinfo/version.go", regex = 'var Version = "(?<version>[^"]+)"' },
 ]
 changelog = "CHANGELOG.md"
-# `mise run release` builds these (it depends on `package`, which leaves no older package beside
-# them) before `knope release` uploads them. A glob, because the file names carry the version:
-# hangar_<version>_amd64.deb and the hangar-<version>-linux-amd64 and -darwin-arm64 archives, which
-# `mise use -g github:markmals/hangar` installs from.
-assets = "build/hangar*"
+# `mise run release` stages these in build/release/ (`release:assets`, which empties it first)
+# before `knope release` uploads them: hangar_<version>_amd64.deb, the hangar-<version>-linux-amd64
+# and -darwin-arm64 archives, which `mise use -g github:markmals/hangar` installs from, and the
+# signed apt index that makes the latest release an apt repository.
+assets = "build/release/*"
 
 [changes]
 ignore_conventional_commits = true

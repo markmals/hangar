@@ -178,9 +178,16 @@ ssh -t "$host" "sudo sh -c 'apt-get install --yes --reinstall --allow-downgrades
 ssh "$host" 'for _ in $(seq 30); do [ -S /run/hangar/hangar.sock ] && break; sleep 1; done; hangar service status'
 '''
 
-[tasks.release]
-description = "Tag the release and publish it on GitHub with its packages (release.yml runs this after the release pull request merges)"
+[tasks."release:assets"]
+description = "Stage the release's packages and a signed flat apt index in build/release/ (Linux; needs APT_SIGNING_KEY)"
 depends = ["package"]
+# Varlock checks APT_SIGNING_KEY against .env.schema and redacts it; `--filter` loads that item
+# alone.
+run = "varlock run --filter APT_SIGNING_KEY -- scripts/stage-release"
+
+[tasks.release]
+description = "Tag the release and publish it on GitHub with its packages and apt index (release.yml runs this after the release pull request merges)"
+depends = ["release:assets"]
 # `knope release` reads GITHUB_TOKEN; Varlock checks it against .env.schema and redacts it.
 # `--filter` loads that item alone.
 run = "varlock run --filter GITHUB_TOKEN -- knope release --verbose"

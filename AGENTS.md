@@ -27,7 +27,7 @@ Where things live, and who owns each fact:
 - `internal/registry`: every command declared once (arguments, flags, effects, errors, examples, result schema). The command tree, help, `schema`, `cli search` and `docs/cli.md` derive from it; `mise run docs:cli` regenerates `docs/cli.md`.
 - `deploy/config.toml`: the service configuration reference, installed as `/etc/hangar/config.toml`.
 - `internal/service`, `internal/state`: scale set sessions, capacity, the privacy re-check, runners, enrollment, and the SQLite state. `internal/github`: the REST and scale set adapters. `internal/engine`: the engine interface; `internal/engine/docker`: the one engine. `internal/sshserver`, `internal/listen`, `internal/transport`, `internal/hosts`: how commands reach a service. `internal/cli`: the command's handlers. `internal/serve`: wiring for `service run`.
-- `deploy/`: the runner image's Dockerfile, the nftables rules, the systemd units, the sysusers entry, the nfpm package, the GitHub App manifest and the preview instance.
+- `deploy/`: the runner image's Dockerfile, the nftables rules, the systemd units, the sysusers entry, the nfpm package, the apt repository's public signing key (`deploy/apt/hangar.asc`), the GitHub App manifest and the preview instance.
 - `guides/`: [setting up a host](guides/setting-up-a-host.md) and [enrolling a repository](guides/enrolling-a-repository.md).
 
 ## Commands
@@ -36,7 +36,7 @@ Where things live, and who owns each fact:
 - `mise run test -- <packages>`: the Go suite or part of it. Tests that need a Docker daemon skip themselves, and say so, where none answers; on a Mac, `colima start` provides one.
 - `mise run build`: `build/linux-amd64/hangar` and `build/darwin-arm64/hangar`. `mise run package`: the `.deb` and the release archives in `build/`.
 - `mise run deploy -- tangerine`: install the built `.deb` on a host over SSH and restart the service.
-- `mise run release`: Knope's release, run by `release.yml` after the release pull request merges.
+- `mise run release`: Knope's release, run by `release.yml` after the release pull request merges. It first stages the packages and a flat apt index signed with `APT_SIGNING_KEY` in `build/release/` (`mise run release:assets`, Linux only), so the latest release is an apt repository.
 
 ## Platform rules and preview
 
@@ -44,6 +44,7 @@ Where things live, and who owns each fact:
 - Never put a GitHub credential in a command argument, a plan, a log line or a result.
 - Every job runs in its own container, removed when the job ends, on the `hangar-runners` network, which reaches the internet and nothing else: never mount a host path, a volume or the Docker socket into a runner, and never share anything between jobs.
 - Keys reach a service over SSH only after `hangar keys add` on the host itself; never add a way for a key to authorize another.
-- License only once public. While the repository is private it carries no license: no `LICENSE` file and no license metadata. The change that makes it public copies `.agents/templates/LICENSE` to `LICENSE` with the year in its copyright line, adds MIT to whatever package metadata the release flow reads, and adds a `## License` section to `README.md` reading `MIT. See [LICENSE](LICENSE).` The License job in `.github/workflows/workbench.yml` fails a pull request that gets either side wrong. Never use another license.
+- The repository is public under the MIT License: `LICENSE`, `license: MIT` in `deploy/nfpm.yaml`, and the `## License` section of `README.md`. Never use another license.
+- Because the repository is public, hangar never serves it: keep it out of the pool, and its jobs run on GitHub's runners.
 
 To exercise a change the way a human reviews it, install the pull request's build on tangerine as a second instance beside production: `mise run preview:install -- tangerine` installs the `.deb` and starts `hangar-preview` (the first install stops and says so until the App's key is at `/etc/hangar-preview/credentials/github-app-key` and its IDs are in `/etc/hangar-preview/config.toml`), with pool label `tangerine-preview`, one job slot, its own socket (`/run/hangar-preview/hangar.sock`, used by the `hangar-preview` wrapper on the host), its own state, and SSH on port 2223. Authorize a key with `hangar-preview keys add` on tangerine, record the preview on the Mac with `hangar hosts add tangerine-preview --address tangerine --port 2223`, enroll the private scratch repository `markmals/hangar-sandbox`, push to it, and watch `hangar jobs list --host tangerine-preview`. `mise run preview:remove -- tangerine` removes the instance; take the sandbox out first so its scale set goes too, and forget the host with `hangar hosts remove tangerine-preview`.

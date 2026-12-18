@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Stages this version's release assets in build/release/: the .deb, the two archives, and a signed
+# flat apt repository index (Packages, Packages.gz, Release, InRelease, Release.gpg). GitHub serves
+# the latest release's assets at https://github.com/markmals/hangar/releases/latest/download/, so
+# that address is an apt source for the newest hangar (guides/setting-up-a-host.md).
+#
+# Linux only: needs dpkg-deb, GNU coreutils and gpg. APT_SIGNING_KEY is the armored private key
+# whose public half is deploy/apt/hangar.asc.
+set -euo pipefail
+
+version=$(sed -n 's/^var Version = "\(.*\)"$/\1/p' internal/buildinfo/version.go)
+deb="hangar_${version}_amd64.deb"
+out=build/release
+
+rm -rf "$out"
+mkdir -p "$out"
+cp "build/$deb" "build/hangar-${version}-linux-amd64.tar.gz" "build/hangar-${version}-darwin-arm64.tar.gz" "$out/"
+cd "$out"
+
+{
+	dpkg-deb --field "$deb"
+	echo "Filename: $deb"
+	echo "Size: $(stat -c %s "$deb")"
+	echo "SHA256: $(sha256sum "$deb" | cut -d ' ' -f 1)"
+} >Packages
+gzip -9 --no-name --keep Packages
+
+{
+	echo "Origin: hangar"
+	echo "Label: hangar"
+	echo "Date: $(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S UTC')"
+	echo "Architectures: amd64"
+	echo "SHA256:"
+	for index in Packages Packages.gz; do
+		echo " $(sha256sum "$index" | cut -d ' ' -f 1) $(stat -c %s "$index") $index"
+	done
+} >Release
+
+GNUPGHOME=$(mktemp -d)
+export GNUPGHOME
+trap 'rm -rf "$GNUPGHOME"' EXIT
+printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --quiet --import
+gpg --batch --yes --clearsign --output InRelease Release
+gpg --batch --yes --armor --detach-sign --output Release.gpg Release
+ls -1
