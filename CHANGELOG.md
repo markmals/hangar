@@ -1,3 +1,17 @@
+## 0.0.2 (2026-12-18)
+
+### Features
+
+#### Install and upgrade hangar from its apt repository
+
+hangar is now public under the MIT License, and every release is also a signed apt repository at https://github.com/markmals/hangar/releases/latest/download/. Add it with the key in deploy/apt/hangar.asc, as guides/setting-up-a-host.md shows, and `sudo apt upgrade` installs each new release.
+
+### Fixes
+
+#### Carry the GitHub CLI in the runner image
+
+The runner image now includes `gh` from the GitHub CLI's apt repository, as GitHub's ubuntu-latest image does, so jobs that comment on pull requests or call the API with `gh` run on a hangar host unchanged.
+
 ## 0.0.1 (2026-12-18)
 
 ### Features

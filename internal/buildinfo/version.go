@@ -3,7 +3,7 @@ package buildinfo
 
 // Version is hangar's release version. Knope rewrites this line when it
 // prepares a release (knope.toml), so keep its exact form.
-var Version = "0.0.1"
+var Version = "0.0.2"
 
 // Commit is the source revision, set at build time with -ldflags -X.
 var Commit = "unknown"
